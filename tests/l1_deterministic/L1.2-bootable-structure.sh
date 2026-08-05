@@ -144,6 +144,19 @@ assert_in_image ".bash_profile avvia sway su tty1" \
   "grep -q 'exec sway' /etc/skel/.bash_profile" \
   "il sistema arriverebbe a una shell testuale e si fermerebbe li'"
 
+# L3.11: il gestore file deve aprirsi su ~/work. Il file per-utente va
+# preseminato, non lasciato alla generazione al primo login grafico: su un
+# avvio vero doctor riportava 'xdg-user-dirs non punta a work/' perche' il
+# login non era ancora avvenuto, e la reperibilita' delle cartelle e' il
+# criterio C1 del rubric — non puo' dipendere dal momento del primo accesso.
+assert_in_image "user-dirs.dirs preseminato in /etc/skel" \
+  "grep -q 'XDG_DOCUMENTS_DIR=\"\$HOME/work\"' /etc/skel/.config/user-dirs.dirs" \
+  "il gestore file non si aprirebbe su ~/work al primo login"
+
+assert_in_image "user-dirs.defaults di sistema coerente" \
+  "grep -q '^DOCUMENTS=work' /etc/xdg/user-dirs.defaults" \
+  "xdg-user-dirs-update riscriverebbe il file dell'utente con un valore diverso"
+
 # C3: la barra deve leggere davvero lo stato della slice, non mostrare un
 # segnaposto. Il modulo custom deve invocare utopia-bar, che deve esistere.
 assert_in_image "waybar legge lo stato di agents.slice" \

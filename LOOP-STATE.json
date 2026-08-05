@@ -1,6 +1,6 @@
 {
   "iterazione": 1,
-  "ultimo_gate_superato": "L2",
+  "ultimo_gate_superato": "L1 L2",
   "gate_fallito": null,
   "errore": null,
   "tentativi_su_errore_corrente": 0,
