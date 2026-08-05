@@ -2,8 +2,9 @@
   "iterazione": 0,
   "ultimo_gate_superato": "L2",
   "gate_fallito": "L1.2-bootc-lint",
-  "errore": "1 check falliti, primo: L1.2-bootc-lint",
-  "tentativi_su_errore_corrente": 4,
+  "errore": "L1.2: bootc non installabile su Debian trixie (ostree 2025.2 < 2025.3 richiesto, bootc non pacchettizzato). Budget 'max 5 tentativi sullo stesso errore' superato: loop fermo per progetto, decisione a L5. Vedi ESCALATION.md E1.",
+  "tentativi_su_errore_corrente": 6,
   "punteggio_l4": null,
-  "avviata_alle": "2026-08-05T16:47:00Z"
+  "avviata_alle": "2026-08-05T16:47:00Z",
+  "budget_superato": "tentativi_su_errore_corrente > 5"
 }

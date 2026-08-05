@@ -116,7 +116,7 @@ costo e di incertezza.
 
 | Gate | Cosa misura | Chi decide |
 |------|-------------|------------|
-| **L1** | Deterministico: exit code, schema, golden file, `systemd-analyze verify` | il codice |
+| **L1** | Deterministico: exit code, schema, golden file, `systemd-analyze verify`, esecuzione reale dei sottocomandi | il codice |
 | **L2** | Regole sull'artefatto: dimensione, denylist, segreti, licenze | il codice |
 | **L3** | Verita' terrena: la VM viene davvero avviata e davvero misurata | la macchina |
 | **L4** | Un secondo modello giudica l'esperienza d'uso su rubric | un modello |
@@ -149,10 +149,16 @@ persona.
 
 - [x] Ambiente di build verificato (podman, QEMU, shellcheck, gitleaks, reuse)
 - [x] Gate L1 e L2 scritti e verificati come falsificabili su repo vuoto
-- [ ] Containerfile minimo che supera L1
-- [ ] `system/` completo fino a superare L2
-- [ ] Harness L3 in QEMU, `ux/` e `bin/` fino a superare L3
+- [x] Containerfile che supera L1, **tranne L1.2** — vedi
+      [ESCALATION.md](ESCALATION.md) E1: bootc non e' installabile su Debian 13
+- [x] `system/` completo: slice, sysctl, zram, layout btrfs. L2 tutto verde
+- [x] `bin/`: `agentctl`, `aitools`, `doctor`
+- [x] `ux/`: `/etc/skel`, TUI di benvenuto, prompt con branch git, xdg-user-dirs
+- [ ] Harness L3 in QEMU — **bloccato**, serve una macchina con KVM (E2)
 - [ ] Primo giudizio L4 e primo report L5
+
+Stato dei gate: **16 check, 15 verdi.** L'unico rosso e' L1.2 e resta rosso di
+proposito: la correzione richiede una decisione che non appartiene al codice.
 
 ## Licenze
 

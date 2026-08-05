@@ -76,7 +76,9 @@ RUN systemctl enable agents.slice interactive.slice 2>/dev/null || true
 # --- Strumenti ---------------------------------------------------------------
 
 COPY bin/agentctl bin/aitools bin/doctor /usr/bin/
-RUN chmod 0755 /usr/bin/agentctl /usr/bin/aitools /usr/bin/doctor
+COPY ux/welcome/utopia-welcome /usr/bin/utopia-welcome
+RUN chmod 0755 /usr/bin/agentctl /usr/bin/aitools /usr/bin/doctor \
+                /usr/bin/utopia-welcome
 
 # --- Esperienza di primo avvio ----------------------------------------------
 

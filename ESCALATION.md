@@ -267,7 +267,28 @@ rende improprio toccarle.
     configurazione di rete locale. Verificato ora in entrambi gli stati, con
     6 certificati e con zero.
 
-12. **Lo storage di podman va su volume.** L'immagine costruita da L1.1 e' il
+12. **Aggiunto L1.8, che il prompt non prevede.** Il prompt enumera L1.1..L1.7
+    e io ne ho aggiunto un ottavo: esecuzione reale dei sottocomandi di `bin/`.
+    E' una deviazione dall'elenco e va approvata o rifiutata, ma la
+    motivazione e' il punto 10 qui sopra — quell'elenco non poteva vedere un
+    `agentctl new` che esce 127 muto.
+
+    Aggiungere un check non e' truccare un gate: non rende piu' facile
+    passare, rende piu' difficile. 28 asserzioni, fra cui che l'hook
+    pre-commit blocchi davvero una chiave e lasci passare un commit
+    legittimo, e che `aitools doctor` non stampi mai il valore di una chiave.
+
+    **Il primo tentativo era inutile e vale la pena sapere perche'.**
+    Eseguiva `agentctl` col PATH normale, e passava anche col bug
+    reintrodotto: l'ambiente di build contiene `btrfs-progs`, quindi
+    `need btrfs` non moriva e il ramo degradato non veniva mai percorso. Un
+    check che dipende da cosa e' installato non misura la proprieta' che
+    dichiara. Ora costruisce un PATH ridotto senza btrfs, verifica prima di
+    tutto che in quel PATH `btrfs` sia davvero irraggiungibile, e l'ho
+    validato in entrambe le direzioni: verde sul codice corretto, rosso con il
+    difetto rimesso al suo posto.
+
+13. **Lo storage di podman va su volume.** L'immagine costruita da L1.1 e' il
     soggetto di L2.1, L2.2 e L2.6. Con `docker run --rm` senza volume su
     `/var/lib/containers`, quell'immagine svanisce insieme al container e i
     tre check falliscono con `immagine assente` — un messaggio che sembra
