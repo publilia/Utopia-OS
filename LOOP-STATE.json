@@ -1,10 +1,10 @@
 {
-  "iterazione": 0,
+  "iterazione": 1,
   "ultimo_gate_superato": "L2",
-  "gate_fallito": "L1.2-bootc-lint",
-  "errore": "L1.2: bootc non installabile su Debian trixie (ostree 2025.2 < 2025.3 richiesto, bootc non pacchettizzato). Budget 'max 5 tentativi sullo stesso errore' superato: loop fermo per progetto, decisione a L5. Vedi ESCALATION.md E1.",
-  "tentativi_su_errore_corrente": 6,
+  "gate_fallito": null,
+  "errore": null,
+  "tentativi_su_errore_corrente": 0,
   "punteggio_l4": null,
   "avviata_alle": "2026-08-05T16:47:00Z",
-  "budget_superato": "tentativi_su_errore_corrente > 5"
+  "note": "E1 risolto a L5: Debian senza bootc. L1 e L2 tutti verdi (16/16). Il sistema si avvia: graphical.target attivo, slice attive, zram attivo. L3 resta non misurabile qui per assenza di KVM (E2)."
 }

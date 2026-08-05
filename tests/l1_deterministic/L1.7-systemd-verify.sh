@@ -27,10 +27,26 @@ require_file "$REPO_ROOT/system/slices/interactive.slice"
 
 if require_glob "system/ non contiene unit ne' slice" "${units[@]}"; then
   for u in "${units[@]}"; do
-    # systemd-analyze verify risolve le dipendenze per nome: si esegue nella
-    # directory della unit perche' i riferimenti fra unit locali si trovino.
-    assert_exit_zero "systemd-analyze verify ${u#"$REPO_ROOT"/}" \
-      env SYSTEMD_LOG_LEVEL=warning systemd-analyze verify "$u"
+    rel="${u#"$REPO_ROOT"/}"
+
+    # Le unita' con ExecStart si verificano DENTRO l'immagine, non sull'host.
+    #
+    # systemd-analyze verify controlla che il binario di ExecStart esista, e sul
+    # sistema di build non esiste: utopia-selftest.service faceva fallire il
+    # gate con "Command /usr/bin/utopia-selftest is not executable", che era
+    # vero sull'host e falso sull'immagine — cioe' il gate misurava la macchina
+    # sbagliata. Le slice non hanno ExecStart e si verificano bene sull'host.
+    if grep -q '^ExecStart=' "$u" 2>/dev/null; then
+      if require_image; then
+        name="$(basename "$u")"
+        assert_exit_zero "systemd-analyze verify $rel (nell'immagine)" \
+          in_image env SYSTEMD_LOG_LEVEL=warning \
+            systemd-analyze verify "/usr/lib/systemd/system/$name"
+      fi
+    else
+      assert_exit_zero "systemd-analyze verify $rel" \
+        env SYSTEMD_LOG_LEVEL=warning systemd-analyze verify "$u"
+    fi
   done
 fi
 

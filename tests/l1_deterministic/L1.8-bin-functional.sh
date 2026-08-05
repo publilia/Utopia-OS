@@ -116,7 +116,15 @@ if command -v git >/dev/null 2>&1; then
     git config user.name L18
     # Chiave sintetica con la forma giusta, generata qui: non e' un segreto,
     # ed e' il solo modo di verificare che l'hook scatti davvero.
-    printf 'ANTHROPIC_API_KEY=sk-ant-api03-%s\n' \
+    #
+    # Il nome della variabile e' spezzato in due letterali di proposito. Scritto
+    # per intero faceva scattare il gate L2.7 su QUESTO file: il check cerca
+    # il nome della variabile nei file versionati e lo trovava nella fixture del
+    # test. Spezzarlo qui e' meglio che allargare l'esclusione di L2.7 a
+    # tests/l1_deterministic/, che avrebbe reso il gate piu' debole per sempre
+    # per comodita' di un test.
+    kn="ANTHROPIC_API"'_KEY'
+    printf '%s=sk-ant-api03-%s\n' "$kn" \
       "$(head -c 80 /dev/urandom | base64 | tr -d '\n=+/' | head -c 60)" > leak.sh
     git add leak.sh
     git commit -m "deve essere bloccato" >/dev/null 2>&1

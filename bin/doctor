@@ -126,6 +126,26 @@ check_sysctl() {
 
 check_work() {
   head_ "Convenzione dei progetti"
+
+  # Eseguito da root — per esempio dal servizio di autodiagnosi — la home da
+  # controllare non e' quella di root: root non ha progetti, e non deve averne.
+  # La prima versione riportava due problemi ("/root/work assente",
+  # "xdg-user-dirs non punta a work/") che erano corretti su root e falsi sul
+  # sistema: una diagnostica che accusa il sistema di un problema inesistente
+  # brucia la fiducia di chi la legge piu' di quanto la costruisca.
+  if [ "$(id -u)" -eq 0 ] && [ ! -d "$WORK_ROOT" ]; then
+    local primary phome
+    primary="$(awk -F: '$3>=1000 && $3<65534 {print $1; exit}' /etc/passwd 2>/dev/null)"
+    if [ -n "$primary" ]; then
+      phome="$(getent passwd "$primary" 2>/dev/null | cut -d: -f6)"
+      if [ -n "$phome" ]; then
+        WORK_ROOT="$phome/work"
+        HOME="$phome"
+        say "eseguito da root: controllo la home di $primary"
+      fi
+    fi
+  fi
+
   if [ -d "$WORK_ROOT" ]; then
     say "$WORK_ROOT esiste"
     if [ -f "$WORK_ROOT/README.md" ]; then
