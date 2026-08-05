@@ -2,8 +2,8 @@
   "iterazione": 0,
   "ultimo_gate_superato": "L2",
   "gate_fallito": "L1.2-bootc-lint",
-  "errore": "bootc non installabile su Debian trixie: ostree 2025.2 < 2025.3 richiesto. Vedi ESCALATION.md E1.",
-  "tentativi_su_errore_corrente": 2,
+  "errore": "1 check falliti, primo: L1.2-bootc-lint",
+  "tentativi_su_errore_corrente": 4,
   "punteggio_l4": null,
   "avviata_alle": "2026-08-05T16:47:00Z"
 }

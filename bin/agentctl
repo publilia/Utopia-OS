@@ -75,8 +75,15 @@ project_path() {
   printf '%s\n' "$p"
 }
 
+# Vero se il percorso e' un sottovolume btrfs.
+#
+# Questa funzione RISPONDE a una domanda, quindi non deve morire: e' usata in
+# contesti dove "non e' un sottovolume" e' una risposta legittima e il comando
+# deve continuare in modo degradato. Un 'need btrfs' qui faceva uscire
+# 'agentctl new' con 127 su qualsiasi macchina senza btrfs-progs, dopo aver
+# creato il progetto e prima di dirlo all'utente.
 is_subvolume() {
-  need btrfs
+  command -v btrfs >/dev/null 2>&1 || return 1
   btrfs subvolume show "$1" >/dev/null 2>&1
 }
 
@@ -129,11 +136,12 @@ fi
 HOOK
   chmod +x "$p/.git/hooks/pre-commit"
 
-  if is_subvolume "$WORK_ROOT" 2>/dev/null; then
-    printf 'progetto creato: %s\n' "$p"
+  printf 'progetto creato: %s\n' "$p"
+  printf '  repo git, .claude/, AGENTS.md, hook pre-commit\n'
+  if is_subvolume "$WORK_ROOT"; then
+    printf '  snapshot disponibili: agentctl snapshot %s\n' "$(basename "$p")"
   else
-    printf 'progetto creato: %s\n' "$p"
-    printf 'nota: %s non e' "'"'" un sottovolume btrfs, gli snapshot non saranno disponibili\n' "$WORK_ROOT"
+    printf '  nota: %s non e'\'' un sottovolume btrfs, gli snapshot non sono disponibili\n' "$WORK_ROOT"
   fi
 }
 
@@ -174,10 +182,10 @@ cmd_run() {
   p="$(project_path "$name")"
   [ -d "$p" ] || die "progetto inesistente: $p"
 
-  if is_subvolume "$p" 2>/dev/null; then
+  if is_subvolume "$p"; then
     printf 'snapshot prima del run: %s\n' "$(cmd_snapshot "$name")"
   else
-    printf 'nota: %s non e' "'"'" un sottovolume btrfs, nessuno snapshot preventivo\n' "$p"
+    printf 'nota: %s non e'\'' un sottovolume btrfs, nessuno snapshot preventivo\n' "$p"
   fi
 
   need systemd-run

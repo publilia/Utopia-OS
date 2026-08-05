@@ -31,22 +31,19 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Alessandro Ruggiero"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
-# CA locali dell'ambiente di build.
+# Le CA locali in docker/extra-ca/ NON sono annotate qui, e la loro assenza da
+# questo file e' la correzione, non una dimenticanza.
 #
-# reuse esamina l'albero di lavoro, non solo i file tracciati da git, quindi
-# vede questi certificati anche se .gitignore li esclude e una copia pulita
-# del repository non li contiene.
+# reuse salta i file ignorati da git, quindi i .crt esclusi da .gitignore sono
+# gia' fuori dal perimetro del lint. Annotarli li avrebbe RIPORTATI dentro:
+# un'annotazione e' una dichiarazione che il file appartiene al progetto.
 #
-# Sono dichiarati con un LicenseRef proprio, il cui testo
-# (LICENSES/LicenseRef-external-ca.txt) dice cosa sono davvero: certificati di
-# terzi, estranei al progetto, su cui il progetto non rivendica nulla.
-# L'alternativa era attribuirgli GPL-3.0-or-later per far tacere il lint, che
-# avrebbe significato dichiarare il falso su file di qualcun altro.
-[[annotations]]
-path = ["docker/extra-ca/**.crt", "docker/extra-ca/**.pem"]
-precedence = "aggregate"
-SPDX-FileCopyrightText = "NONE"
-SPDX-License-Identifier = "LicenseRef-external-ca"
+# Il tentativo intermedio — un LicenseRef con il suo file di testo in LICENSES/
+# — passava il lint solo quando i certificati erano presenti sul disco. Su un
+# checkout pulito quel file di licenza risultava "unused", e reuse fallisce
+# sulle licenze non usate: il gate avrebbe dipeso dalla presenza di file
+# locali non versionati, cioe' avrebbe dato esiti diversi sulla stessa
+# revisione.
 
 # Artefatti di build.
 [[annotations]]

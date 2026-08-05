@@ -238,7 +238,36 @@ rende improprio toccarle.
    sta nella direzione dell'errore — il gate segnalava un problema che non
    esisteva, non taceva su uno che esisteva.
 
-10. **Lo storage di podman va su volume.** L'immagine costruita da L1.1 e' il
+10. **Bug in `agentctl`, trovato eseguendolo e non leggendolo.** `is_subvolume`
+    chiamava `need btrfs`, che fa `die`. Su qualsiasi macchina senza
+    `btrfs-progs`, `agentctl new` creava il progetto — cartella, repo git,
+    `AGENTS.md`, hook — e poi usciva con **127 senza stampare nulla**.
+    L'utente vedeva un comando muto e un codice d'errore, con il lavoro in
+    realta' fatto.
+
+    Nessun gate lo aveva preso, e vale la pena capire perche': L2.5 verifica
+    `--help`, L1.6 confronta `--help` col golden, L1.3 e' analisi statica.
+    Nessuno dei quindici check esegue un sottocomando reale. E' un buco del
+    metro, non un caso sfortunato: **L1 e L2 non possono vedere questa classe
+    di errori, e L3.9 (`agentctl new demo` in <= 5 s) e' il primo check che li
+    vedrebbe** — ma L3 richiede KVM (E2). Da tenere presente quando si decide
+    quanta fiducia dare a un L1+L2 verde.
+
+    Una funzione che risponde a una domanda non deve morire. Corretta per
+    restituire 1, e ora `agentctl new` stampa cosa ha creato e avverte che
+    senza btrfs gli snapshot non ci sono.
+
+11. **`reuse` salta i file ignorati da git, quindi `docker/extra-ca/**.crt`
+    non va annotato.** Registrato perche' ci sono arrivato per la strada
+    sbagliata. Un `LicenseRef` dedicato con il suo testo in `LICENSES/`
+    sembrava la scelta pulita, ma passava il lint solo quando i certificati
+    erano presenti sul disco: su un checkout pulito quel file di licenza
+    diventava "unused", e `reuse lint` falisce sulle licenze non usate. Il
+    gate avrebbe dato esiti diversi sulla stessa revisione a seconda della
+    configurazione di rete locale. Verificato ora in entrambi gli stati, con
+    6 certificati e con zero.
+
+12. **Lo storage di podman va su volume.** L'immagine costruita da L1.1 e' il
     soggetto di L2.1, L2.2 e L2.6. Con `docker run --rm` senza volume su
     `/var/lib/containers`, quell'immagine svanisce insieme al container e i
     tre check falliscono con `immagine assente` — un messaggio che sembra
