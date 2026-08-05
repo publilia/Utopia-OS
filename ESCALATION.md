@@ -3,7 +3,23 @@ SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-# ESCALATION — iterazione 0
+# ESCALATION — iterazioni 0 e 1
+
+> **Aggiornamento iterazione 1.** E1 e' stato **risolto per decisione umana**:
+> Debian senza bootc. Il disco avviabile lo costruisce `image/mkdisk.sh`, e il
+> sistema **si avvia davvero**. Le tre decisioni che accompagnavano E1 — sway
+> per ora, wrapper degli agenti con indicazione visibile, qcow2 per macchina con
+> KVM — sono implementate.
+>
+> Cosa ha insegnato il primo avvio vero, in una riga: **quattro difetti che
+> nessun gate L1 o L2 poteva vedere.** Sono elencati nei punti da 14 a 17 e sono
+> la giustificazione migliore che il gate L3 possa avere. Il piu' grave, il
+> punto 14, faceva sparire l'intera home dell'utente a runtime mentre nel
+> l'immagine i file c'erano tutti.
+
+---
+
+# Storico: iterazione 0
 
 Due ostacoli non risolvibili dentro il ciclo autonomo. In entrambi i casi la
 soglia **non e' stata toccata**: il gate corrispondente resta rosso e la
@@ -297,3 +313,75 @@ rende improprio toccarle.
     perche' introduce uno stato condiviso fra esecuzioni dei gate: un volume
     stantio puo' far passare un check su un'immagine vecchia. Su CI il volume
     nasce pulito a ogni run, in locale no.
+
+---
+
+## Difetti trovati SOLO dal primo avvio vero (iterazione 1)
+
+Questi quattro punti sono la ragione per cui il gate L3 esiste. Nessuno di essi
+era osservabile da L1 o L2, che ispezionano l'immagine OCI: in tutti e quattro i
+casi l'immagine era corretta e il sistema avviato non lo era.
+
+14. **I sottovolumi vuoti nascondevano l'immagine. Il difetto piu' grave.**
+
+    `mkdisk.sh` metteva tutto il rootfs in `@` e creava `@home`, `@var`, `@log`
+    e `@containers` vuoti. Ma `fstab` monta `@home` su `/home`: un `@home`
+    **vuoto** montato sopra `/home` nasconde la home costruita dentro `@`. Al
+    primo avvio l'autodiagnosi diceva
+
+        work/: ASSENTE     config sway: ASSENTE     config waybar: ASSENTE
+
+    mentre nell'immagine quei file c'erano tutti, verificati. Lo stesso valeva
+    per `@var` e `@log`, che coprivano l'intero `/var`.
+
+    Conseguenza pratica: l'utente si trovava una home vuota, senza
+    `.bash_profile`, quindi **sway non partiva** e il sistema si fermava a una
+    console. Il sintomo — "la grafica non parte" — non somigliava per niente
+    alla causa.
+
+    Corretto distribuendo il rootfs nei sottovolumi che lo monteranno, con
+    l'ordine dei livelli piu' profondi prima (`@log` prima di `@var`, altrimenti
+    `@var` si porta via anche `/var/log`).
+
+15. **`/etc/hostname` non si puo' scrivere in un `RUN`.** podman e buildah lo
+    bind-montano durante ogni `RUN`, quindi `echo utopia > /etc/hostname`
+    scriveva nel mount temporaneo e il layer conservava il valore della base. Il
+    primo avvio salutava con `debuerreotype login:` — il nome dello strumento
+    con cui Debian costruisce le sue immagini base. Ora lo scrive `mkdisk.sh`
+    sul rootfs estratto, dove nessun bind mount interferisce. `os-release` e
+    `issue` invece persistono, perche' non sono file che il motore OCI gestisce.
+
+16. **`doctor` moriva alla riga 16 con `HOME: unbound variable`.** Eseguito da
+    un servizio systemd l'ambiente non ha `HOME`, e con `set -u` la diagnostica
+    terminava prima di diagnosticare qualsiasi cosa. Il gate L1.8 la eseguiva
+    sempre da una shell interattiva, dove `HOME` c'e' sempre.
+
+17. **`TimeoutStartSec=45` troncava l'autodiagnosi.** In emulazione senza KVM
+    ogni comando e' lentissimo: il servizio veniva ucciso a metà elenco. Alzato
+    a 300 s.
+
+    Nella stessa area, due difetti miei di scrittura che valgono come nota
+    metodologica: l'output era interamente **duplicato** perche' lo script
+    faceva `tee /dev/console` mentre l'unita' aveva gia'
+    `StandardOutput=journal+console`; e un apostrofo dentro `${var:-...}`
+    produceva un **errore di sintassi bash** che ha fatto fallire il servizio.
+    Il secondo e' il terzo errore della stessa famiglia in questo progetto
+    (apostrofi in stringhe di shell) e **shellcheck lo avrebbe preso**: era il
+    gate L1.3 a non essere stato eseguito prima di avviare la VM. La lezione non
+    e' sugli apostrofi, e' sull'ordine: i gate prima della VM, sempre.
+
+## Cosa resta aperto
+
+- **Le misure di L3 non sono ancora valide** (E2). Il boot in emulazione
+  dimostra che il sistema funziona, non quanto e' veloce. `utopia.emulated=1`
+  marca esplicitamente questi avvii perche' nessuno confronti quei tempi con le
+  soglie di L3.1 e L3.2.
+- **`sway` non e' ancora stato visto in esecuzione.** L'avvio headless non ha
+  DRM; la config c'e' e `.bash_profile` la avvia su tty1 con
+  `WLR_RENDERER=pixman`, ma finche' non gira su una macchina con display la
+  sessione grafica resta verificata solo strutturalmente.
+- **La password e' `utopia` e scade al primo login.** Va bene per un'immagine di
+  prova in QEMU, **non** per un'immagine distribuita. Prima di qualsiasi
+  pubblicazione va sostituita da una creazione utente al primo avvio.
+- **`profiles/sec.yaml`** e' scritto ma i container distrobox non sono provati.
+- **niri**, rinviato per decisione: sway ora, niri quando il resto e' verde.

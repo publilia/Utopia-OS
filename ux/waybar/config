@@ -1,0 +1,84 @@
+// SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Barra di stato di Utopia OS.
+//
+// Il modulo che giustifica questo file e' "custom/agents". Senza di esso la
+// separazione fra risorse degli agenti e risorse della sessione esiste nei
+// file di configurazione di systemd e in nessun posto che l'utente possa
+// vedere — cioe' il criterio C3 del rubric L4 sarebbe insoddisfatto per
+// costruzione, non per implementazione incompleta.
+//
+// Cliccando sul modulo si apre l'elenco dei processi nella slice: lo stato
+// deve essere ispezionabile, non solo mostrato.
+{
+    "layer": "top",
+    "position": "top",
+    "height": 30,
+    "spacing": 6,
+
+    "modules-left": ["sway/workspaces", "sway/mode", "custom/project"],
+    "modules-center": ["clock"],
+    "modules-right": ["custom/agents", "cpu", "memory", "custom/zram", "tray"],
+
+    "sway/workspaces": {
+        "disable-scroll": true,
+        "all-outputs": true,
+        "format": "{name}"
+    },
+
+    "sway/mode": {
+        "format": "<span style=\"italic\">{}</span>"
+    },
+
+    // Quale progetto e su quale branch, sempre visibile: C2 chiede lo stato
+    // git senza digitare comandi, e il prompt della shell copre solo il
+    // terminale attivo.
+    "custom/project": {
+        "exec": "utopia-bar project",
+        "interval": 5,
+        "format": "{}",
+        "tooltip": true,
+        "on-click": "foot --working-directory=$HOME/work"
+    },
+
+    // C3: il carico degli agenti, separato da quello della sessione.
+    "custom/agents": {
+        "exec": "utopia-bar agents",
+        "return-type": "json",
+        "interval": 2,
+        "format": "{}",
+        "on-click": "foot -- bash -lc 'systemd-cgls --user-unit agents.slice; read -rp \"invio\"'",
+        "on-click-right": "foot -- bash -lc 'systemctl --user status agents.slice; read -rp \"invio\"'"
+    },
+
+    "cpu": {
+        "interval": 2,
+        "format": "cpu {usage}%",
+        "states": { "warning": 70, "critical": 90 }
+    },
+
+    "memory": {
+        "interval": 2,
+        "format": "ram {percentage}%",
+        "tooltip-format": "{used:0.1f}G su {total:0.1f}G",
+        "states": { "warning": 75, "critical": 90 }
+    },
+
+    // Zram al posto dello swap su disco: se e' in uso conviene saperlo, perche'
+    // significa che la memoria e' sotto pressione.
+    "custom/zram": {
+        "exec": "utopia-bar zram",
+        "interval": 5,
+        "format": "{}",
+        "tooltip": true
+    },
+
+    "clock": {
+        "interval": 30,
+        "format": "{:%a %d %b  %H:%M}",
+        "tooltip-format": "<tt>{calendar}</tt>"
+    },
+
+    "tray": { "spacing": 8 }
+}

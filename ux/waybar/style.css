@@ -1,0 +1,87 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+ * SPDX-License-Identifier: CC-BY-SA-4.0
+ *
+ * Stile della barra. Stessa palette di sway e foot: C6 chiede che il sistema
+ * sembri uno, non tre programmi affiancati.
+ *
+ * Il modulo agents ha un colore proprio, distinto da cpu e memory, perche' la
+ * distinzione fra "risorse degli agenti" e "risorse tue" e' il concetto che
+ * questa distribuzione esiste per rendere visibile (C3). Se avesse lo stesso
+ * colore degli altri indicatori l'informazione ci sarebbe ma non si leggerebbe.
+ */
+
+* {
+    font-family: monospace;
+    font-size: 13px;
+    border: none;
+    border-radius: 0;
+    min-height: 0;
+}
+
+window#waybar {
+    background: #1a1b26;
+    color: #c0caf5;
+}
+
+#workspaces button {
+    padding: 0 10px;
+    color: #6b7394;
+    background: transparent;
+}
+
+#workspaces button.focused {
+    color: #1a1b26;
+    background: #7aa2f7;
+}
+
+#workspaces button.urgent {
+    color: #1a1b26;
+    background: #f7768e;
+}
+
+#mode {
+    padding: 0 10px;
+    color: #1a1b26;
+    background: #e0af68;
+}
+
+#custom-project {
+    padding: 0 10px;
+    color: #9ece6a;
+}
+
+/* Giallo: la slice esiste ed e' ferma. */
+#custom-agents {
+    padding: 0 10px;
+    color: #e0af68;
+    background: #22232f;
+}
+
+/* Fondo pieno quando gli agenti stanno consumando: deve saltare all'occhio
+ * senza leggere il numero. */
+#custom-agents.attivi {
+    color: #1a1b26;
+    background: #e0af68;
+}
+
+/* Rosso quando la slice e' sotto pressione di memoria: e' il momento in cui
+ * l'utente vuole sapere che il sistema sta contenendo un loop, non che sta
+ * rallentando senza spiegazione. */
+#custom-agents.pressione {
+    color: #1a1b26;
+    background: #f7768e;
+}
+
+#cpu, #memory, #custom-zram, #clock {
+    padding: 0 10px;
+}
+
+#cpu.warning, #memory.warning { color: #e0af68; }
+#cpu.critical, #memory.critical { color: #f7768e; }
+
+#custom-zram { color: #bb9af7; }
+
+#clock { color: #c0caf5; font-weight: bold; }
+
+#tray { padding: 0 8px; }

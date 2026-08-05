@@ -91,6 +91,10 @@ packages:
   - nautilus
   - seatd
 
+  # notifiche del desktop: serve ad avvisare quando un loop va in pressione
+  - libnotify-bin
+  - mako-notifier
+
   # --- diagnostica ---
   - sudo
   - procps

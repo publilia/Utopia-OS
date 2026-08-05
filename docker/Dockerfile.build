@@ -23,7 +23,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       qemu-system-x86 qemu-utils ovmf \
       dosfstools e2fsprogs btrfs-progs \
       netavark passt nftables iptables \
+      gdisk fdisk mtools \
     && rm -rf /var/lib/apt/lists/*
+
+# Perche' gdisk, fdisk e mtools: image/mkdisk.sh costruisce il disco avviabile
+# SENZA montare niente.
+#
+# Non e' una scelta di stile. Il kernel di molti runner CI — e di questo
+# ambiente, una microVM Firecracker — non ha il modulo btrfs:
+#
+#   grep btrfs /proc/filesystems  ->  nessun risultato
+#   mount /dev/loop0 /mnt         ->  unknown filesystem type 'btrfs'
+#
+# Quindi il percorso classico (losetup, mount, copia, umount) e' impraticabile
+# a prescindere dai privilegi. La via che funziona ovunque:
+#
+#   mkfs.btrfs --rootdir --subvol   popola btrfs e crea i sottovolumi a freddo
+#   mformat + mcopy (mtools)        popolano la ESP FAT32 senza montarla
+#   sgdisk (gdisk)                  scrive la tabella GPT su un file
+#
+# Beneficio collaterale: la build non ha bisogno di privilegi di mount, quindi
+# gira anche dove --privileged non e' concesso.
 
 # Configurazione di podman annidato. Tre inciampi, tutti e tre silenziosi
 # fino al momento in cui il gate L1.1 non riesce a costruire niente.

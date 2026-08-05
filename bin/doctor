@@ -13,6 +13,13 @@ set -uo pipefail
 
 VERSION="0.1.0"
 PROBLEMS=0
+
+# HOME non e' garantito. Eseguito da un servizio systemd — come fa
+# utopia-selftest — l'ambiente non ha HOME, e con 'set -u' l'espansione
+# terminava lo script alla riga 16 con 'HOME: unbound variable': la diagnostica
+# moriva prima di diagnosticare qualsiasi cosa. Trovato al primo avvio vero.
+HOME="${HOME:-$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)}"
+HOME="${HOME:-/root}"
 WORK_ROOT="${UTOPIA_WORK_ROOT:-$HOME/work}"
 
 usage() {
