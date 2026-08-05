@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[Unit]
+Description=Risorse per gli agenti AI e i loro processi figli
+Documentation=https://github.com/publilia/Utopia-OS
+Before=slices.target
+
+[Slice]
+# CPUWeight basso: sotto contesa il kernel serve interactive.slice per primo.
+# Il rapporto e' 20 contro 1000, cioe' gli agenti prendono circa il 2% della
+# banda CPU quando la sessione interattiva ne vuole tutta, e il 100% quando
+# la sessione e' ferma. Non e' un tetto fisso: e' una priorita' relativa, che
+# e' esattamente cio' che serve a un carico a picchi.
+CPUWeight=20
+
+# Nessun CPUQuota. Un tetto fisso lascerebbe core inattivi mentre un agente
+# aspetta, che e' lo spreco che questa distro esiste per evitare.
+
+# MemoryHigh e' pressione, non morte: oltre la soglia il kernel recupera
+# pagine in modo aggressivo e rallenta la slice, senza uccidere il processo.
+# MemoryMax e' la rete di sicurezza vera, e sta piu' in alto.
+MemoryHigh=50%
+MemoryMax=75%
+MemorySwapMax=infinity
+
+# Un loop impazzito che fa fork non deve poter esaurire la tabella dei
+# processi: senza questo limite il desktop non risponde piu' nemmeno con
+# CPUWeight corretto.
+TasksMax=4096
+
+# Priorita' di I/O bassa: un agente che scrive un checkout grosso non deve
+# bloccare il salvataggio di un file nell'editor.
+IOWeight=50
+
+[Install]
+WantedBy=slices.target

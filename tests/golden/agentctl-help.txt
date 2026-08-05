@@ -1,0 +1,37 @@
+agentctl — snapshot, run, diff e rollback per cartella di progetto
+
+USO
+    agentctl <comando> [argomenti]
+
+COMANDI
+    new <nome>              crea ~/work/<nome> come repo git con .claude/,
+                            AGENTS.md e hook pre-commit
+    snapshot <progetto>     crea uno snapshot btrfs del progetto
+    list [progetto]         elenca gli snapshot, tutti o di un progetto
+    run <progetto> -- <cmd> esegue cmd dentro agents.slice, con snapshot
+                            automatico prima di partire
+    diff <progetto>         mostra cosa e' cambiato dall'ultimo snapshot
+    rollback <progetto> [id]
+                            riporta il progetto allo snapshot indicato,
+                            oppure all'ultimo se id e' omesso
+    worktree <progetto> <branch>
+                            crea un git worktree per lavorare in parallelo
+    doctor                  controlla i requisiti di agentctl
+
+OPZIONI
+    -h, --help              mostra questo messaggio
+    -V, --version           mostra la versione
+
+AMBIENTE
+    UTOPIA_WORK_ROOT        radice dei progetti          (default ~/work)
+    UTOPIA_SNAP_ROOT        radice degli snapshot
+    UTOPIA_AGENTS_SLICE     slice systemd per gli agenti (default agents.slice)
+
+NOTE
+    agentctl agisce sui progetti in ~/work, non sul sistema operativo.
+    Per il rollback dell'OS si usa 'bootc rollback': sono due meccanismi
+    distinti e non intercambiabili.
+
+    'agentctl run' esegue il comando dentro agents.slice, dove CPUWeight e
+    MemoryHigh sono limitati: un loop impazzito rallenta se stesso, non il
+    desktop.

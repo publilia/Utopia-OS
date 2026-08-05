@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: build
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+# Il token serve solo a pubblicare l'immagine nel registro del repo.
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: localhost/utopia:test
+
+jobs:
+  # L1 e L2 girano su ogni push: sono veloci e non richiedono KVM.
+  gates:
+    name: Gate L1 e L2
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # gitleaks (L2.3) scandisce la storia: senza storia completa il
+          # check guarda un solo commit e non misura quasi niente.
+          fetch-depth: 0
+
+      - name: Costruisci l'ambiente di build
+        run: docker build -t utopia-build -f docker/Dockerfile.build .
+
+      # L1 e L2 girano nella STESSA invocazione, con lo storage di podman su
+      # volume. L'immagine costruita da L1.1 e' il soggetto di L2.1, L2.2 e
+      # L2.6: separare i due gate in due 'docker run --rm' la farebbe svanire
+      # fra l'uno e l'altro, e L2 fallirebbe per un motivo che non ha niente a
+      # che vedere con cio' che misura.
+      - name: Gate L1 e L2
+        run: |
+          docker volume create utopia-containers
+          docker run --rm --privileged \
+            --ulimit nofile=20000:20000 \
+            -v utopia-containers:/var/lib/containers \
+            -v "$PWD":/work -w /work \
+            -e NO_COLOR=1 \
+            utopia-build tests/run-gate.sh L1 L2
+
+      - name: Stato del loop
+        if: always()
+        run: cat LOOP-STATE.json
+
+  # L3 avvia davvero la VM e davvero misura. Costoso e lento, quindi solo
+  # dopo che L1 e L2 sono verdi.
+  #
+  # ATTENZIONE: i runner ospitati da GitHub non espongono /dev/kvm. Senza KVM
+  # il boot in QEMU e' emulato e le misure di tempo di L3.1, L3.2, L3.5 e
+  # L3.6 non significano niente. Questo job resta quindi disattivato per
+  # default e va eseguito su un runner con virtualizzazione annidata.
+  # Vedi ESCALATION.md.
+  groundtruth:
+    name: Gate L3 — verita' terrena
+    needs: gates
+    if: false
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verifica che KVM sia disponibile
+        run: |
+          test -e /dev/kvm || {
+            echo "::error::/dev/kvm assente: le misure di L3 non sarebbero valide"
+            exit 1
+          }
+
+      - name: Costruisci l'ambiente di build
+        run: docker build -t utopia-build -f docker/Dockerfile.build .
+
+      - name: Gate L3
+        run: |
+          docker run --rm --privileged \
+            --device /dev/kvm \
+            --ulimit nofile=20000:20000 \
+            -v "$PWD":/work -w /work \
+            -e NO_COLOR=1 \
+            utopia-build tests/run-gate.sh L3

@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: sec
+description: >-
+  Profilo per il lavoro di sicurezza. I tool offensivi vivono in container
+  distrobox e non toccano mai apt dell'host.
+arch_baseline: x86-64-v3
+
+# R5, il vincolo che questo profilo esiste per rispettare: nessun repository
+# kali-rolling o parrot viene aggiunto ad apt. Mischiare archivi rolling con
+# Debian stable rompe il sistema, e non in modo graduale: rompe la libc.
+#
+# Quindi qui sotto ci sono solo i pacchetti che servono a FAR GIRARE i
+# container, non i tool di sicurezza.
+packages:
+  - distrobox
+  - podman
+  - crun
+  - fuse-overlayfs
+  - uidmap
+  - passt
+  - netavark
+  - wireshark-common
+  - nmap
+  - tcpdump
+
+# I tool offensivi stanno qui, isolati. Nessun branding Kali nell'immagine:
+# il marchio e' ristretto e l'uso decorativo non e' consentito.
+distrobox:
+  - name: sec-kali
+    image: docker.io/kalilinux/kali-rolling:latest
+    description: >-
+      Kali rolling in container. Si entra con 'distrobox enter sec-kali'.
+      L'apt di questo container e' separato da quello dell'host.
+  - name: sec-parrot
+    image: docker.io/parrotsec/security:latest
+    description: >-
+      Parrot Security in container, alternativa a sec-kali.
+
+system:
+  slices:
+    - agents.slice
+    - interactive.slice
+  sysctl:
+    - 90-utopia.conf
+
+notes: >-
+  wireshark-common, nmap e tcpdump sono in Debian stable e restano sull'host
+  perche' servono a diagnosticare la rete della macchina, non a condurre un
+  test offensivo. Tutto il resto passa dai container.

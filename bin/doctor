@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# doctor — diagnostica di sistema.
+#
+# Obiettivo misurabile: su un'installazione pulita riporta 0 problemi
+# (gate L3.12). Ogni problema riportato deve dire cosa fare, non solo che
+# qualcosa non va: una diagnostica che elenca sintomi senza rimedio sposta
+# il lavoro sull'utente.
+
+set -uo pipefail
+
+VERSION="0.1.0"
+PROBLEMS=0
+WORK_ROOT="${UTOPIA_WORK_ROOT:-$HOME/work}"
+
+usage() {
+  cat <<'HELP'
+doctor — diagnostica di Utopia OS
+
+USO
+    doctor [opzioni]
+
+OPZIONI
+    -q, --quiet     stampa solo i problemi
+    -h, --help      mostra questo messaggio
+    -V, --version   mostra la versione
+
+USCITA
+    0   nessun problema
+    1   almeno un problema rilevato
+
+COSA CONTROLLA
+    slice systemd, zram, sottovolumi btrfs, sysctl, convenzione ~/work,
+    podman da utente non root, e la presenza degli strumenti di base.
+
+    Non controlla i CLI AI: per quelli si usa 'aitools doctor'.
+HELP
+}
+
+QUIET=0
+
+say()  { [ "$QUIET" = 1 ] || printf '  ok    %s\n' "$1"; }
+warn() { printf '  PROB  %s\n         -> %s\n' "$1" "$2"; PROBLEMS=$((PROBLEMS + 1)); }
+head_() { [ "$QUIET" = 1 ] || printf '\n%s\n' "$1"; }
+
+check_slices() {
+  head_ "Slice systemd"
+  local s
+  for s in agents.slice interactive.slice; do
+    if systemctl show "$s" >/dev/null 2>&1 \
+       && [ -n "$(systemctl show -p CPUWeight --value "$s" 2>/dev/null)" ]; then
+      say "$s attiva (CPUWeight=$(systemctl show -p CPUWeight --value "$s"))"
+    else
+      warn "$s non attiva" \
+           "verificare /usr/lib/systemd/system/$s e 'systemctl daemon-reload'"
+    fi
+  done
+}
+
+check_zram() {
+  head_ "Zram"
+  if [ -e /dev/zram0 ]; then
+    local sz; sz="$(awk '/zram0/{print $3}' /proc/swaps 2>/dev/null)"
+    if [ -n "$sz" ]; then
+      say "zram0 attivo come swap ($((sz / 1024)) MB)"
+    else
+      warn "zram0 esiste ma non e' usato come swap" \
+           "'systemctl status systemd-zram-setup@zram0.service'"
+    fi
+  else
+    warn "zram0 assente" \
+         "verificare /usr/lib/systemd/zram-generator.conf e riavviare"
+  fi
+  local sw; sw="$(awk '$2=="file"{print $1}' /proc/swaps 2>/dev/null | head -1)"
+  [ -n "$sw" ] && warn "swap su file attivo ($sw)" \
+    "su questa distro lo swap e' zram: disattivare lo swap su disco"
+}
+
+check_btrfs() {
+  head_ "Btrfs"
+  if ! command -v btrfs >/dev/null 2>&1; then
+    warn "btrfs-progs assente" "apt install btrfs-progs"
+    return
+  fi
+  local fstype; fstype="$(findmnt -no FSTYPE / 2>/dev/null)"
+  if [ "$fstype" = btrfs ]; then
+    say "/ e' btrfs"
+    local sv
+    for sv in /home /var /.snapshots; do
+      if btrfs subvolume show "$sv" >/dev/null 2>&1; then
+        say "sottovolume $sv"
+      else
+        warn "$sv non e' un sottovolume separato" \
+             "vedi system/btrfs/subvolumes.conf"
+      fi
+    done
+  else
+    warn "/ non e' btrfs (rilevato: ${fstype:-ignoto})" \
+         "gli snapshot di agentctl richiedono btrfs"
+  fi
+}
+
+check_sysctl() {
+  head_ "Sysctl"
+  local k v want
+  for kv in "vm.swappiness=180" "fs.inotify.max_user_watches=1048576"; do
+    k="${kv%%=*}"; want="${kv#*=}"
+    v="$(sysctl -n "$k" 2>/dev/null)"
+    if [ "$v" = "$want" ]; then
+      say "$k = $v"
+    else
+      warn "$k = ${v:-non impostato} (atteso $want)" \
+           "verificare /etc/sysctl.d/90-utopia.conf e 'sysctl --system'"
+    fi
+  done
+}
+
+check_work() {
+  head_ "Convenzione dei progetti"
+  if [ -d "$WORK_ROOT" ]; then
+    say "$WORK_ROOT esiste"
+    if [ -f "$WORK_ROOT/README.md" ]; then
+      say "$WORK_ROOT/README.md presente"
+    else
+      warn "$WORK_ROOT/README.md assente" \
+           "e' il file che spiega la convenzione a un utente nuovo"
+    fi
+  else
+    warn "$WORK_ROOT assente" "mkdir -p $WORK_ROOT (vedi /etc/skel)"
+  fi
+  local xdg="${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs"
+  if [ -f "$xdg" ] && grep -q 'work' "$xdg" 2>/dev/null; then
+    say "xdg-user-dirs punta a work/"
+  else
+    warn "xdg-user-dirs non punta a work/" \
+         "il file manager non si aprira' sui progetti"
+  fi
+}
+
+check_podman() {
+  head_ "Container"
+  if ! command -v podman >/dev/null 2>&1; then
+    warn "podman assente" "apt install podman"
+    return
+  fi
+  if [ "$(id -u)" -eq 0 ]; then
+    say "podman presente (controllo rootless salta: sei root)"
+  elif podman info >/dev/null 2>&1; then
+    say "podman funziona da utente non root"
+  else
+    warn "podman non funziona da utente non root" \
+         "verificare /etc/subuid e /etc/subgid per $(id -un)"
+  fi
+}
+
+check_tools() {
+  head_ "Strumenti di base"
+  local t
+  for t in git btrfs systemd-run podman; do
+    if command -v "$t" >/dev/null 2>&1; then
+      say "$t"
+    else
+      warn "$t assente" "apt install $t"
+    fi
+  done
+}
+
+main() {
+  case "${1:-}" in
+    -h|--help)    usage; exit 0 ;;
+    -V|--version) printf 'doctor %s\n' "$VERSION"; exit 0 ;;
+    -q|--quiet)   QUIET=1 ;;
+  esac
+
+  check_slices
+  check_zram
+  check_btrfs
+  check_sysctl
+  check_work
+  check_podman
+  check_tools
+
+  printf '\n'
+  if [ "$PROBLEMS" -eq 0 ]; then
+    printf 'nessun problema rilevato\n'
+    exit 0
+  fi
+  printf '%d problemi rilevati\n' "$PROBLEMS"
+  exit 1
+}
+
+main "$@"

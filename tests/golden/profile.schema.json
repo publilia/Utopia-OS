@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/publilia/Utopia-OS/tests/golden/profile.schema.json",
+  "title": "Profilo Utopia OS",
+  "description": "Contratto di un file profiles/*.yaml. Un profilo dichiara la baseline hardware, i pacchetti e la configurazione di sistema per una variante dell'immagine. Validato dal gate L1.4.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "description", "arch_baseline", "packages"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,30}$",
+      "description": "Identificatore del profilo, deve combaciare col nome del file."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 10,
+      "description": "A cosa serve il profilo, in una frase leggibile."
+    },
+    "arch_baseline": {
+      "enum": ["x86-64-v2", "x86-64-v3"],
+      "description": "Baseline microarchitetturale. x86-64-v3 e' il default del progetto (Intel 10a gen+, AMD Zen 2+). AVX-512 non e' e non puo' essere un requisito: presente su Ice Lake, assente su Comet Lake, disabilitato da Intel dalla 12a generazione."
+    },
+    "default": {
+      "type": "boolean",
+      "description": "Vero per il solo profilo installato di default."
+    },
+    "packages": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "Pacchetti Debian installati esplicitamente. Confrontati con apt-mark showmanual dal gate L2.6.",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9+._-]+$",
+        "not": {
+          "comment": "Senza (?i): JSON Schema usa regex ECMA-262, che non ammette i flag inline. Non serve comunque, perche' il pattern sopra vincola gia' i nomi a minuscole.",
+          "pattern": "(nvidia-driver|libdvdcss|ttf-mscorefonts|kali|parrot)"
+        },
+        "description": "Nome di pacchetto Debian. La denylist di R3 e R5 e' rifiutata qui, prima ancora che il gate L2.2 la veda nell'immagine."
+      }
+    },
+    "distrobox": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Container distrobox del profilo. R5: i tool offensivi vivono qui e non toccano mai apt dell'host.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "image"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,30}$" },
+          "image": {
+            "type": "string",
+            "minLength": 3,
+            "description": "Riferimento OCI completo del container."
+          },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "system": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Riferimenti ai frammenti di configurazione in system/.",
+      "properties": {
+        "slices": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "\\.slice$" }
+        },
+        "sysctl": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "\\.conf$" }
+        },
+        "zram": { "type": "string", "pattern": "\\.conf$" },
+        "btrfs": { "type": "string", "pattern": "\\.conf$" }
+      }
+    },
+    "notes": {
+      "type": "string",
+      "description": "Note libere per chi legge il profilo."
+    }
+  }
+}

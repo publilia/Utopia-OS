@@ -1,0 +1,27 @@
+Certificati CA esterni all'ambiente di build
+============================================
+
+Questo riferimento di licenza copre i file di certificato che possono
+comparire in docker/extra-ca/ (estensione .crt o .pem).
+
+Quei file NON fanno parte di Utopia OS.
+
+Sono certificati di autorita' di certificazione appartenenti a terzi —
+tipicamente il proxy aziendale, la sandbox CI o il mirror interno della rete
+su cui la build viene eseguita. Chi costruisce l'immagine li copia in quella
+cartella perche' senza di essi pip e curl non riescono a verificare la catena
+TLS. Vedi docker/extra-ca/README.md.
+
+Conseguenze:
+
+- Non sono coperti dalla GPL-3.0-or-later di questo progetto, e il progetto
+  non rivendica alcun diritto d'autore su di essi.
+- Non sono versionati: .gitignore li esclude. Una copia di questo repository
+  non li contiene.
+- La loro licenza, se ne hanno una, e' quella stabilita dall'organizzazione
+  che ha emesso la CA.
+
+Questo riferimento esiste solo perche' `reuse lint` esamina l'albero di lavoro
+e non solo i file tracciati da git. Serve a dichiarare con precisione che quei
+file sono estranei al progetto, invece di attribuirgli una licenza che non
+hanno.
