@@ -127,6 +127,30 @@ assert_in_image "subuid/subgid per podman rootless" \
   "test -s /etc/subuid && test -s /etc/subgid" \
   "podman da utente non root non funzionerebbe"
 
+# Autologin e password scaduta sono in contraddizione, e la contraddizione e'
+# silenziosa: l'immagine si costruisce, si avvia, e si ferma a "You are
+# required to change your password immediately". login(1) impone il cambio
+# PRIMA di eseguire la shell, quindi .bash_profile non viene raggiunto e sway
+# non parte mai. Il sintomo — "la grafica non parte" — non somiglia alla causa.
+#
+# Il check e' condizionato all'autologin: su un'immagine senza autologin la
+# scadenza e' invece una scelta ragionevole.
+if in_image_sh "test -f /etc/systemd/system/getty@tty1.service.d/autologin.conf"; then
+  expired=""
+  for u in $(in_image_sh "awk -F: '\$3>=1000 && \$3<65534 {print \$1}' /etc/passwd" | tr -d '\r'); do
+    # Il terzo campo di /etc/shadow a 0 significa "password scaduta".
+    if in_image_sh "awk -F: -v u=$u '\$1==u && \$3==0 {found=1} END{exit !found}' /etc/shadow"; then
+      expired="$expired $u"
+    fi
+  done
+  if [ -z "$expired" ]; then
+    ok "nessuna password scaduta: l'autologin puo' raggiungere la shell"
+  else
+    bad "autologin attivo ma password scaduta per:$expired"
+    info "login imporrebbe il cambio password e sway non partirebbe mai"
+  fi
+fi
+
 # --- 5. sessione grafica ------------------------------------------------------
 for b in sway foot waybar fuzzel; do
   assert_in_image "$b installato" "command -v $b >/dev/null"

@@ -112,10 +112,21 @@ RUN mkdir -p /etc/skel/work
 # creiamo qui. Un'immagine senza utenti non root avvia fino a un login a cui
 # nessuno puo' accedere.
 #
-# ATTENZIONE, da rivedere prima di qualsiasi uso reale: la password e' fissata
-# a 'utopia' e scade subito, cosi' il primo login obbliga a cambiarla. Va bene
-# per una immagine di prova avviata in QEMU, NON va bene per un'immagine
-# distribuita. Vedi ESCALATION.md.
+# ATTENZIONE, da risolvere prima di qualsiasi distribuzione: la password e'
+# fissata a 'utopia'. Va bene per un'immagine di prova avviata in QEMU, NON va
+# bene per un'immagine distribuita. Vedi ESCALATION.md.
+#
+# La scadenza immediata (passwd --expire) c'era ed e' stata TOLTA, perche' era
+# in contraddizione diretta con l'autologin: login(1) impone il cambio password
+# prima di eseguire la shell, quindi .bash_profile non veniva mai raggiunto e
+# sway non partiva. Il primo avvio si fermava a "You are required to change
+# your password immediately", che e' l'opposto del criterio C7 — dal login alla
+# sessione agente senza cercare nulla.
+#
+# Le due cose non si possono avere insieme. La via giusta per un'immagine
+# distribuibile non e' rimettere la scadenza: e' creare l'utente al primo
+# avvio con una procedura guidata, cosi' non esiste nessuna password nota
+# a priori.
 ARG UTOPIA_USER=utopia
 ARG UTOPIA_PASSWORD=utopia
 RUN useradd --create-home --shell /bin/bash \
@@ -123,7 +134,6 @@ RUN useradd --create-home --shell /bin/bash \
       --comment "Utente Utopia OS" \
       "$UTOPIA_USER" \
     && printf '%s:%s\n' "$UTOPIA_USER" "$UTOPIA_PASSWORD" | chpasswd \
-    && passwd --expire "$UTOPIA_USER" \
     && install -d -m 0700 -o "$UTOPIA_USER" -g "$UTOPIA_USER" \
          "/home/$UTOPIA_USER/work" \
     && chown -R "$UTOPIA_USER:$UTOPIA_USER" "/home/$UTOPIA_USER"
