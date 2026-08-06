@@ -38,6 +38,76 @@ for f in "$AGENTCTL" "$AITOOLS" "$DOCTOR"; do
   require_file "$f" || finish
 done
 
+# --- nessun ritorno a capo Windows nei file versionati ------------------------
+#
+# Viene prima di tutto il resto perche' e' la condizione perche' il resto possa
+# accadere: un file con CRLF non si esegue affatto.
+#
+# Aggiunto dopo un fallimento reale su una macchina Windows. La build
+# dell'immagine riusciva, poi image/mkdisk.sh non partiva:
+#
+#     env: 'bash\r': No such file or directory
+#     env: use -[v]S to pass options in shebang lines
+#
+# Git su Windows converte i file di testo in CRLF al checkout, e uno shebang
+# che finisce con '\r' fa cercare a env un eseguibile chiamato letteralmente
+# "bash\r". Il messaggio non nomina il ritorno a capo: il sintomo dice "il
+# comando non esiste", la causa e' un byte invisibile.
+#
+# Nessuno dei gate lo vedeva, perche' girano tutti su un checkout Linux dove il
+# problema non si manifesta. Ma il difetto era nel repository — mancava
+# .gitattributes — non nella macchina di chi ha costruito: quindi il metro va
+# qui, non in una nota nelle istruzioni per l'utente.
+
+GA="$REPO_ROOT/.gitattributes"
+if require_file "$GA"; then
+  if grep -qE '^\*[[:space:]]+text=auto[[:space:]]+eol=lf' "$GA"; then
+    ok ".gitattributes impone eol=lf sul default"
+  else
+    bad ".gitattributes non impone 'eol=lf' sul default: un checkout Windows produce CRLF"
+  fi
+fi
+
+has_cr() { LC_ALL=C grep -qU $'\r' "$1" 2>/dev/null; }
+
+# Sanita' del rilevatore, nelle due direzioni. Senza questa verifica un has_cr
+# rotto (o un grep che normalizza i fine di riga) farebbe passare il check
+# sempre, ed e' lo stesso difetto della prima versione del test NOBTRFS qui
+# sotto: un'asserzione che non puo' fallire non e' un'asserzione.
+printf '#!/usr/bin/env bash\r\necho x\r\n' > "$WORK/fixture-crlf"
+printf '#!/usr/bin/env bash\necho x\n'     > "$WORK/fixture-lf"
+if has_cr "$WORK/fixture-crlf" && ! has_cr "$WORK/fixture-lf"; then
+  ok "il rilevatore distingue CRLF da LF"
+else
+  bad "il rilevatore di CR non funziona: le asserzioni seguenti sarebbero vuote"
+fi
+
+CR_LIST="$WORK/cr-list"
+: > "$CR_LIST"
+cr_scanned=0
+while IFS= read -r rel; do
+  [ -n "$rel" ] || continue
+  f="$REPO_ROOT/$rel"
+  [ -f "$f" ] || continue
+  case "$rel" in
+    *.png|*.jpg|*.qcow2|*.raw|*.iso|*.fd|*.crt|*.pem|*.gz|*.xz|*.zip) continue ;;
+  esac
+  cr_scanned=$((cr_scanned + 1))
+  has_cr "$f" && printf '%s\n' "$rel" >> "$CR_LIST"
+done < <(cd "$REPO_ROOT" && { git ls-files 2>/dev/null \
+           || find . -type f -not -path './.git/*' -not -path './output/*' \
+                | sed 's|^\./||'; })
+
+cr_bad="$(wc -l < "$CR_LIST" | tr -d ' ')"
+if [ "$cr_scanned" -eq 0 ]; then
+  bad "nessun file di testo trovato: il check non ha nulla da misurare"
+elif [ "$cr_bad" -ne 0 ]; then
+  bad "$cr_bad file con ritorni a capo Windows: dentro un container Linux non si eseguono"
+  while IFS= read -r rel; do info "$rel"; done < "$CR_LIST"
+else
+  ok "$cr_scanned file versionati, nessun ritorno a capo Windows"
+fi
+
 # --- PATH senza btrfs ---------------------------------------------------------
 #
 # Serve a rendere il percorso degradato VERIFICABILE invece che casuale.
