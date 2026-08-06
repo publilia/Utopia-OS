@@ -60,6 +60,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 #
 # 3. netavark ha bisogno di nft: senza nftables installato la rete del
 #    container non si configura e la build muore a 'unable to execute nft'.
+#    Ma installarlo non basta ovunque: sotto Docker Desktop su WSL2 il kernel
+#    non supporta le regole che netavark scrive, e la build muore con
+#
+#      netavark: nftables error: nft did not return successfully
+#      while applying ruleset
+#
+#    firewall_driver = "iptables" fa usare a netavark il backend iptables, che
+#    WSL2 supporta. Insieme a --network=host sulle invocazioni che non hanno
+#    bisogno di una rete isolata, copre entrambi i casi.
 #
 # 4. pids_limit = 0 — necessario sui runner GitHub Actions. La gerarchia
 #    cgroup annidata li' non delega il controller 'pids', e crun rifiuta di
@@ -80,7 +89,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN mkdir -p /etc/containers \
     && printf 'unqualified-search-registries = ["docker.io"]\n' \
          > /etc/containers/registries.conf \
-    && printf '[containers]\ndefault_ulimits = ["nofile=8192:8192", "nproc=4096:4096"]\npids_limit = 0\n[engine]\nruntime = "crun"\ncgroup_manager = "cgroupfs"\n' \
+    && printf '[containers]\ndefault_ulimits = ["nofile=8192:8192", "nproc=4096:4096"]\npids_limit = 0\n[network]\nfirewall_driver = "iptables"\n[engine]\nruntime = "crun"\ncgroup_manager = "cgroupfs"\n' \
          > /etc/containers/containers.conf
 
 # cgroup v1 e' ancora la realta' di molti runner CI. Il warning di podman v5

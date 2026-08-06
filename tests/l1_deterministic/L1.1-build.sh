@@ -13,9 +13,13 @@ if require_file "$REPO_ROOT/Containerfile"; then
   if [ "$OCI" = none ]; then
     bad "nessun motore OCI disponibile (podman o docker)"
   else
-    info "$OCI build -t $IMAGE -f Containerfile ."
+    # --network=host: la build deve USCIRE in rete per scaricare i pacchetti,
+    # non le serve una rete isolata. Crearla significa passare da netavark, che
+    # sotto Docker Desktop su WSL2 fallisce perche' il kernel non supporta le
+    # regole nftables che scrive.
+    info "$OCI build --network=host -t $IMAGE -f Containerfile ."
     assert_exit_zero "build del Containerfile" \
-      "$OCI" build -t "$IMAGE" -f "$REPO_ROOT/Containerfile" "$REPO_ROOT"
+      "$OCI" build --network=host -t "$IMAGE" -f "$REPO_ROOT/Containerfile" "$REPO_ROOT"
   fi
 fi
 

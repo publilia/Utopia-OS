@@ -61,7 +61,7 @@ fi
 
 if [ "$SKIP_BUILD" = 0 ]; then
   log "Costruzione dell'immagine"
-  "$OCI" build -t "$IMAGE" -f Containerfile . >/dev/null 2>&1 \
+  "$OCI" build --network=host -t "$IMAGE" -f Containerfile . >/dev/null 2>&1 \
     || die "build del Containerfile fallita: eseguire tests/run-gate.sh L1 per l'errore"
 
   log "Costruzione del disco con autodiagnosi attiva"

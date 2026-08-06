@@ -129,7 +129,7 @@ require_image() {
   fi
 
   local err rc
-  err="$("$OCI" run --rm --entrypoint "" "$IMAGE" true 2>&1)"; rc=$?
+  err="$("$OCI" run --rm --network=host --entrypoint "" "$IMAGE" true 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ]; then
     bad "$OCI non riesce a ESEGUIRE $IMAGE (exit $rc)"
     info "l'immagine esiste: il problema e' il motore, non l'artefatto"
@@ -141,7 +141,17 @@ require_image() {
 }
 
 # in_image comando... -> esegue dentro l'immagine sotto test
-in_image() { "$OCI" run --rm --entrypoint "" "$IMAGE" "$@"; }
+#
+# --network=host non e' pigrizia: i container dei gate ispezionano un'immagine
+# su una macchina fidata, non hanno bisogno di isolamento di rete, e crearlo
+# significa passare da netavark. Sotto Docker Desktop su WSL2 netavark fallisce
+# perche' il kernel non supporta le regole nftables che scrive:
+#
+#   netavark: nftables error: nft did not return successfully
+#
+# Con la rete dell'host il problema non si pone e apt dentro l'immagine (L1.5)
+# continua a raggiungere i mirror Debian.
+in_image() { "$OCI" run --rm --network=host --entrypoint "" "$IMAGE" "$@"; }
 
 finish() {
   if [ "$_FAILURES" -eq 0 ]; then

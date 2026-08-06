@@ -53,7 +53,7 @@ fi
 
 if [ "$SKIP_BUILD" = 0 ]; then
   log "Costruzione dell'immagine"
-  "$OCI" build -t "$IMAGE" -f Containerfile . >/dev/null 2>&1 || die "build fallita"
+  "$OCI" build --network=host -t "$IMAGE" -f Containerfile . >/dev/null 2>&1 || die "build fallita"
   log "Costruzione del disco"
   image/mkdisk.sh --image "$IMAGE" --output "$DISK" --verbose-boot >/dev/null \
     || die "mkdisk fallito"
