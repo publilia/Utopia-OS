@@ -14,6 +14,27 @@ set -uo pipefail
 REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 export REPO_ROOT
 
+# git rifiuta di operare su un repository di proprieta' di un altro utente:
+#
+#     fatal: detected dubious ownership in repository at '/work'
+#
+# Succede ogni volta che i gate girano in un container come root su un
+# checkout che appartiene a un altro UID — cioe' sempre, in CI. Su GitHub
+# Actions il checkout e' del runner e il container e' root, e il sintomo era
+# L2.7 che dichiarava "nessun file versionato" su un repo con 62 file
+# versionati: il check accusava il repo di essere vuoto invece di dire che
+# git si era rifiutato di leggerlo.
+#
+# L'eccezione viene aggiunta SOLO se git sta effettivamente rifiutando, e solo
+# per questo repository. Non e' un allentamento: safe.directory protegge da
+# hook e config di un repo altrui, e qui il repo e' quello che stiamo
+# deliberatamente verificando.
+if command -v git >/dev/null 2>&1 && [ -d "$REPO_ROOT/.git" ]; then
+  if ! git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+    git config --global --add safe.directory "$REPO_ROOT" 2>/dev/null || true
+  fi
+fi
+
 IMAGE="${IMAGE:-localhost/utopia:test}"
 export IMAGE
 
@@ -86,7 +107,17 @@ require_glob() {
   return 0
 }
 
-# require_image -> fallisce se l'immagine sotto test non esiste
+# require_image -> fallisce se l'immagine non esiste O non e' eseguibile
+#
+# La seconda meta' non e' pignoleria. In CI il primo 'podman run' dopo la
+# build puo' fallire per la configurazione dei cgroup del runner, e ogni check
+# che si fida di in_image legge una stringa vuota. Il sintomo era L1.2 che
+# annunciava "nessun kernel in /usr/lib/modules: l'immagine non e' avviabile"
+# su un'immagine con il kernel al suo posto: il gate accusava l'artefatto di
+# un difetto del proprio ambiente di esecuzione.
+#
+# Distinguere "il motore non parte" da "l'immagine e' sbagliata" e' la
+# differenza fra una diagnosi e un depistaggio.
 require_image() {
   if [ "$OCI" = none ]; then
     bad "nessun motore OCI disponibile (podman o docker)"
@@ -94,6 +125,16 @@ require_image() {
   fi
   if ! "$OCI" image inspect "$IMAGE" >/dev/null 2>&1; then
     bad "immagine $IMAGE assente: eseguire prima BUILD"
+    return 1
+  fi
+
+  local err rc
+  err="$("$OCI" run --rm --entrypoint "" "$IMAGE" true 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    bad "$OCI non riesce a ESEGUIRE $IMAGE (exit $rc)"
+    info "l'immagine esiste: il problema e' il motore, non l'artefatto"
+    printf '%s\n' "$err" | grep -v '^time=.*level=warning' \
+      | sed 's/^/        /' | head -8
     return 1
   fi
   return 0

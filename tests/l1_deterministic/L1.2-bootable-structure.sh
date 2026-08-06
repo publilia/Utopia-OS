@@ -52,11 +52,26 @@ assert_in_image() {
 
 # --- 1. kernel ----------------------------------------------------------------
 # R1: kernel Debian stock, mai ricompilato.
-KVER="$(in_image_sh 'ls /usr/lib/modules 2>/dev/null | head -1' 2>/dev/null | tr -d '\r')"
+# L'errore del motore NON viene scartato: se podman non riesce a eseguire
+# l'immagine, KVER resta vuota e senza questo la diagnosi diventa "manca il
+# kernel" su un'immagine che il kernel ce l'ha. Il pipe a head sta fuori dal
+# container, cosi' un SIGPIPE nel container non puo' troncare l'output.
+_kver_err="$(in_image ls /usr/lib/modules 2>&1 >/dev/null)"
+KVER="$(in_image ls /usr/lib/modules 2>/dev/null | head -1 | tr -d '\r')"
+
 if [ -n "$KVER" ]; then
   ok "kernel presente: $KVER"
 else
-  bad "nessun kernel in /usr/lib/modules: l'immagine non e' avviabile"
+  bad "nessun kernel leggibile in /usr/lib/modules"
+  if [ -n "$_kver_err" ]; then
+    info "il motore ha risposto:"
+    printf '%s\n' "$_kver_err" | grep -v '^time=.*level=warning' \
+      | sed 's/^/        /' | head -6
+    info "se l'errore riguarda cgroup o runtime, il difetto e' dell'ambiente"
+  else
+    info "nessun errore dal motore: l'immagine e' davvero senza kernel"
+    info "verificare che linux-image-amd64 sia in profiles/dev.yaml"
+  fi
   finish
 fi
 
