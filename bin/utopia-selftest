@@ -184,29 +184,54 @@ else
   say "attesa sessione: ${waited}s"
 fi
 
+# La decisione va riportata SEMPRE, non solo quando qualcosa e' andato storto.
+#
+# Nella prima versione sessione.log si stampava solo nel ramo di fallimento, e
+# al primo avvio in cui sway partiva davvero non c'era modo di sapere PERCHE'
+# fosse partito — cioe' quale dei due test di console avesse risposto. Un log
+# che compare solo in caso di guasto conferma le ipotesi invece di metterle
+# alla prova.
+for s in /home/*/.local/state/utopia/sessione.log; do
+  [ -f "$s" ] || continue
+  say "decisione di sessione da $s:"
+  while IFS= read -r line; do say "  | $line"; done < "$s"
+done
+
 if pgrep -x sway >/dev/null 2>&1; then
   say "sway: IN ESECUZIONE (pid $(pgrep -x sway | head -1))"
-  pgrep -x waybar >/dev/null 2>&1 && say "waybar: IN ESECUZIONE" || say "waybar: non in esecuzione"
+
+  # waybar viene lanciata da sway con exec_always, quindi arriva DOPO sway.
+  # L'attesa qui sopra esce appena vede sway, e chiedere di waybar nello stesso
+  # istante misurava una corsa: al primo avvio con sway funzionante ho letto
+  # "waybar: non in esecuzione" e stavo per prenderlo per un difetto suo.
+  # In emulazione qualche secondo di ritardo e' la norma, non un guasto.
+  wb=0
+  while [ "$wb" -lt "${UTOPIA_SELFTEST_WAIT_BAR:-60}" ]; do
+    pgrep -x waybar >/dev/null 2>&1 && break
+    sleep 2
+    wb=$((wb + 2))
+  done
+  if pgrep -x waybar >/dev/null 2>&1; then
+    say "waybar: IN ESECUZIONE (dopo ${wb}s)"
+  else
+    say "waybar: NON in esecuzione dopo ${wb}s di attesa"
+    for l in /home/*/.local/state/utopia/sway.log; do
+      [ -f "$l" ] || continue
+      say "ultime righe di $l (waybar assente):"
+      tail -8 "$l" 2>/dev/null | while IFS= read -r line; do say "  | $line"; done
+    done
+  fi
 else
   say "sway: NON in esecuzione"
 
-  # Prima il PERCHE', poi il COME e' morto.
-  #
   # sway.log esiste solo se sway e' stato lanciato. Se .bash_profile ha deciso
   # di non lanciarlo, quel file non c'e' e senza sessione.log l'autodiagnosi
   # diceva soltanto "NON in esecuzione", che e' il sintomo senza la causa.
   # Quella riga da sola ha fatto perdere un avvio intero a congetturare su
   # XDG_VTNR: la variabile la scrive pam_systemd, ma non c'era niente che
   # dicesse se fosse quello il termine falso.
-  seen_sessione=0
-  for s in /home/*/.local/state/utopia/sessione.log; do
-    [ -f "$s" ] || continue
-    seen_sessione=1
-    say "decisione di sessione da $s:"
-    while IFS= read -r line; do say "  | $line"; done < "$s"
-  done
-  [ "$seen_sessione" = 0 ] \
-    && say "nessun sessione.log: .bash_profile non e' stato eseguito, quindi l'autologin non ha aperto una shell di login"
+  ls /home/*/.local/state/utopia/sessione.log >/dev/null 2>&1 \
+    || say "nessun sessione.log: .bash_profile non e' stato eseguito, quindi l'autologin non ha aperto una shell di login"
 
   for l in /home/*/.local/state/utopia/sway.log; do
     [ -f "$l" ] || continue

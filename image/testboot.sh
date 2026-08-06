@@ -135,4 +135,21 @@ grep -aq 'nessuna unita fallita' "$LOG" || {
 grep -aq 'fine autodiagnosi' "$LOG" || {
   printf '\n  autodiagnosi interrotta prima della fine\n'; rc=1; }
 
+# La sessione grafica e' il motivo per cui questa distribuzione esiste: se non
+# parte, un avvio "riuscito" non significa niente. E' una constatazione di
+# fatto, non una misura di tempo, quindi vale anche in emulazione e non ricade
+# sotto E2.
+#
+# Prima non c'era, ed e' il motivo per cui piu' avvii sono passati per buoni
+# mentre sway non partiva: l'harness guardava graphical.target, che systemd
+# considera raggiunto anche quando l'unico utente non ha aperto nessun
+# compositore.
+grep -aq 'sway: IN ESECUZIONE' "$LOG" || {
+  printf '\n  sway NON in esecuzione: il sistema si ferma a una shell di testo\n'
+  printf '  cosa ha deciso .bash_profile:\n'
+  grep -a 'SELFTEST:' "$LOG" | tr -d '\r' | sed 's/.*SELFTEST: //' \
+    | grep -aE 'decisione|tty=|XDG_VTNR|sessione.log' | sed 's/^/    /' \
+    || printf '    (nessuna riga di decisione nel log)\n'
+  rc=1; }
+
 exit "$rc"
