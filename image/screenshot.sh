@@ -84,9 +84,22 @@ mkdir -p "$(dirname "$OUT")" "$(dirname "$LOG")"
 KVM_ARGS=()
 [ -e /dev/kvm ] && [ -r /dev/kvm ] && KVM_ARGS=(-enable-kvm -cpu host)
 
-# std VGA invece di virtio-vga: senza accelerazione il driver virtio-gpu del
-# guest puo' non esporre /dev/dri/card0, e senza DRM sway non parte affatto.
-# Il dispositivo std e' meno efficiente ma sempre presente.
+# UN SOLO DISPOSITIVO DI DISPLAY. Questa riga e' il motivo per cui per giorni
+# ho creduto che sway non partisse.
+#
+# -machine q35 crea da solo una VGA predefinita. Aggiungendoci virtio-gpu-pci
+# il guest si trovava DUE dispositivi DRM — misurato: card0 e card1 — e sway
+# ne sceglieva uno mentre 'screendump' senza argomento catturava l'altro, cioe'
+# quello dove il kernel aveva lasciato la console di testo.
+#
+# Il risultato era una schermata di tty1 su un sistema in cui sway e waybar
+# erano regolarmente in esecuzione. La diagnosi "la sessione grafica non parte"
+# era falsa e veniva dallo strumento di misura, non dal sistema.
+#
+# -vga none toglie la predefinita e ne lascia una sola: da quel momento la
+# console del kernel e sway disegnano sullo stesso framebuffer, che e' anche
+# quello che si cattura. E' la stessa disciplina dei gate: se il metro puo'
+# guardare altrove, prima o poi ci guarda.
 log "Avvio della VM (senza finestra, framebuffer catturabile dal monitor)"
 qemu-system-x86_64 \
   -machine q35 -m 3072 -smp 4 \
@@ -94,7 +107,7 @@ qemu-system-x86_64 \
   -drive "if=pflash,format=raw,unit=0,readonly=on,file=$CODE" \
   -drive "if=pflash,format=raw,unit=1,file=$VARS" \
   -drive "file=$DISK,format=qcow2,if=virtio" \
-  -device virtio-gpu-pci \
+  -vga none -device virtio-gpu-pci,id=gpu0 \
   -display none \
   -serial "file:$LOG" \
   -monitor "unix:$MON,server,nowait" \
@@ -132,10 +145,21 @@ deadline=$(( SECONDS + WAIT ))
 seen_graphical=0
 while [ "$SECONDS" -lt "$deadline" ]; do
   kill -0 "$QEMU_PID" 2>/dev/null || { log "QEMU e' uscito prima del previsto"; break; }
-  if grep -aq 'sway: IN ESECUZIONE' "$LOG" 2>/dev/null; then
-    log "sway risulta in esecuzione"
+  # Si aspetta la BARRA, non solo il compositore: waybar viene lanciata da sway
+  # con exec_always e quindi arriva dopo. Catturare appena compare sway dava una
+  # schermata senza barra, cioe' senza il criterio C3 proprio nella prova che
+  # dovrebbe mostrarlo.
+  if grep -aq 'waybar: IN ESECUZIONE' "$LOG" 2>/dev/null; then
+    log "sway e waybar risultano in esecuzione"
     seen_graphical=1
-    sleep 20   # lascia disegnare barra e terminale prima di catturare
+    sleep 20   # lascia finire il disegno di barra e terminale
+    break
+  fi
+  if grep -aq 'sway: IN ESECUZIONE' "$LOG" 2>/dev/null \
+     && grep -aq 'waybar: NON in esecuzione' "$LOG" 2>/dev/null; then
+    log "sway in esecuzione ma waybar assente: catturo comunque, la schermata lo mostra"
+    seen_graphical=1
+    sleep 10
     break
   fi
   if [ "$seen_graphical" = 0 ] && grep -aq 'fine autodiagnosi' "$LOG" 2>/dev/null; then
@@ -147,11 +171,19 @@ while [ "$SECONDS" -lt "$deadline" ]; do
 done
 
 log "Cattura del framebuffer"
-hmp "screendump $PWD/$OUT -f png" > /dev/null 2>&1 || true
+# -d gpu0 e' ridondante con -vga none, e sta qui apposta: se qualcuno in futuro
+# rimette una seconda VGA, la cattura resta puntata sul dispositivo giusto
+# invece di tornare in silenzio a fotografare la console di testo.
+hmp "screendump $PWD/$OUT -d gpu0 -f png" > /dev/null 2>&1 || true
 sleep 3
 
 if [ ! -s "$OUT" ]; then
-  # QEMU piu' vecchi non accettano -f png: ripiego su PPM.
+  # QEMU piu' vecchi non accettano -d, e ancora piu' vecchi non accettano -f.
+  hmp "screendump $PWD/$OUT -f png" > /dev/null 2>&1 || true
+  sleep 3
+fi
+
+if [ ! -s "$OUT" ]; then
   hmp "screendump $PWD/${OUT%.png}.ppm" > /dev/null 2>&1 || true
   sleep 3
   [ -s "${OUT%.png}.ppm" ] || die "screendump non ha prodotto nessun file"

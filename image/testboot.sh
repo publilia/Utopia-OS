@@ -103,7 +103,7 @@ timeout "$TIMEOUT" qemu-system-x86_64 \
   -drive "if=pflash,format=raw,unit=0,readonly=on,file=$CODE" \
   -drive "if=pflash,format=raw,unit=1,file=$VARS" \
   -drive "file=$DISK,format=qcow2,if=virtio" \
-  -device virtio-vga \
+  -vga none -device virtio-gpu-pci \
   -nographic -serial mon:stdio -display none \
   > "$LOG" 2>&1 || true
 
