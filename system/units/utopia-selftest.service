@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[Unit]
+Description=Autodiagnosi di Utopia OS al primo avvio
+Documentation=https://github.com/publilia/Utopia-OS
+# Dopo graphical.target: il senso e' riportare se la sessione grafica e'
+# partita, quindi correre prima renderebbe la risposta sempre negativa.
+After=graphical.target multi-user.target
+Wants=graphical.target
+# Si attiva solo con utopia.selftest=1 nel cmdline del kernel. Il controllo e'
+# anche dentro lo script: due volte, perche' questa unita' non deve poter
+# stampare niente su un'immagine di produzione nemmeno se abilitata per errore.
+ConditionKernelCommandLine=utopia.selftest=1
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# 300 s e non 45: in emulazione senza KVM ogni comando e' lentissimo, e con
+# 45 s la diagnosi veniva troncata a meta' proprio quando serviva.
+TimeoutStartSec=300
+ExecStart=/usr/bin/utopia-selftest
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

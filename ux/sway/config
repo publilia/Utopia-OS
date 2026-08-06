@@ -1,0 +1,132 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Sessione grafica di Utopia OS.
+#
+# Criteri del rubric L4 a cui questo file risponde:
+#   C3  la separazione fra risorse agente e risorse utente e' percepibile
+#   C4  il percorso di recupero dopo un run distruttivo e' evidente
+#   C6  coerenza visiva fra desktop, TUI e prompt
+#
+# Su C3: la barra mostra sempre il carico di agents.slice. Senza quello la
+# separazione delle risorse esiste nei file di configurazione e da nessun'altra
+# parte, e un utente non ha modo di accorgersi che sta funzionando.
+
+set $mod Mod4
+set $term foot
+set $menu fuzzel
+set $work $HOME/work
+
+# --- Aspetto -------------------------------------------------------------------
+# Palette condivisa con waybar e foot: C6 chiede che desktop, terminale e
+# prompt sembrino lo stesso sistema, non tre programmi affiancati.
+set $bg      #1a1b26
+set $fg      #c0caf5
+set $accent  #7aa2f7
+set $agents  #e0af68
+set $urgent  #f7768e
+
+client.focused          $accent $bg     $fg     $accent $accent
+client.focused_inactive #2a2b3c $bg     $fg     #2a2b3c #2a2b3c
+client.unfocused        #1f2030 $bg     #6b7394 #1f2030 #1f2030
+client.urgent           $urgent $urgent $bg     $urgent $urgent
+
+default_border pixel 2
+gaps inner 6
+font pango:monospace 10
+
+# --- Input ---------------------------------------------------------------------
+input "type:keyboard" {
+    xkb_layout "it"
+    xkb_options "compose:ralt"
+}
+input "type:touchpad" {
+    tap enabled
+    natural_scroll enabled
+    dwt enabled
+}
+
+# --- Avvio ---------------------------------------------------------------------
+exec_always --no-startup-id waybar
+
+# C7: da login a sessione agente attiva senza cercare nulla. Il primo
+# terminale si apre da solo in ~/work, dove la schermata di benvenuto spiega
+# cosa fare. Un desktop vuoto al primo avvio costringe a indovinare.
+exec --no-startup-id $term --working-directory=$work
+
+# --- Comandi -------------------------------------------------------------------
+bindsym $mod+Return exec $term --working-directory=$work
+bindsym $mod+d      exec $menu
+bindsym $mod+q      kill
+bindsym $mod+Shift+e exec swaynag -t warning \
+    -m 'Uscire dalla sessione?' -B 'Esci' 'swaymsg exit'
+
+# C4: il recupero e' a un tasto, non da ricordare. Mod+Z per vedere cosa e'
+# cambiato, Mod+Shift+Z per annullare, entrambi con conferma esplicita.
+bindsym $mod+z       exec $term -- bash -lc 'agentctl diff . ; read -rp "invio per chiudere"'
+bindsym $mod+Shift+z exec swaynag -t warning \
+    -m 'Annullare le modifiche e tornare allo ultimo snapshot?' \
+    -B 'Annulla tutto' "$term -- bash -lc 'agentctl rollback . ; read -rp \"invio\"'"
+
+# Diagnostica e strumenti AI a portata di tasto.
+bindsym $mod+F1 exec $term -- bash -lc 'doctor ; read -rp "invio per chiudere"'
+bindsym $mod+F2 exec $term -- bash -lc 'aitools doctor ; read -rp "invio per chiudere"'
+bindsym $mod+F12 exec $term -- bash -lc 'utopia-welcome --force ; read -rp "invio"'
+
+# --- Finestre ------------------------------------------------------------------
+bindsym $mod+Left  focus left
+bindsym $mod+Down  focus down
+bindsym $mod+Up    focus up
+bindsym $mod+Right focus right
+
+bindsym $mod+Shift+Left  move left
+bindsym $mod+Shift+Down  move down
+bindsym $mod+Shift+Up    move up
+bindsym $mod+Shift+Right move right
+
+bindsym $mod+f fullscreen
+bindsym $mod+v splitv
+bindsym $mod+b splith
+bindsym $mod+s layout stacking
+bindsym $mod+w layout tabbed
+bindsym $mod+e layout toggle split
+bindsym $mod+Shift+space floating toggle
+
+# --- Spazi di lavoro -----------------------------------------------------------
+# Il nome del primo spazio dice cosa contiene. Numeri nudi non informano.
+set $ws1 "1:progetti"
+set $ws2 "2:agenti"
+set $ws3 "3:web"
+set $ws4 "4"
+set $ws5 "5"
+
+bindsym $mod+1 workspace $ws1
+bindsym $mod+2 workspace $ws2
+bindsym $mod+3 workspace $ws3
+bindsym $mod+4 workspace $ws4
+bindsym $mod+5 workspace $ws5
+
+bindsym $mod+Shift+1 move container to workspace $ws1
+bindsym $mod+Shift+2 move container to workspace $ws2
+bindsym $mod+Shift+3 move container to workspace $ws3
+bindsym $mod+Shift+4 move container to workspace $ws4
+bindsym $mod+Shift+5 move container to workspace $ws5
+
+# --- Ridimensionamento --------------------------------------------------------
+mode "resize" {
+    bindsym Left  resize shrink width 10px
+    bindsym Down  resize grow height 10px
+    bindsym Up    resize shrink height 10px
+    bindsym Right resize grow width 10px
+    bindsym Return mode "default"
+    bindsym Escape mode "default"
+}
+bindsym $mod+r mode "resize"
+
+# --- Blocco schermo -----------------------------------------------------------
+exec --no-startup-id swayidle -w \
+    timeout 600 'swaylock -f -c 1a1b26' \
+    before-sleep 'swaylock -f -c 1a1b26'
+bindsym $mod+Escape exec swaylock -f -c 1a1b26
+
+include /etc/sway/config.d/*

@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Linea di base del gate L2.6: pacchetti che l'immagine debian:trixie-slim
+# nuda marca come installati ESPLICITAMENTE.
+#
+# Questo elenco e' vuoto, e non per errore.
+#
+# debian:trixie-slim contiene 78 pacchetti e li marca tutti come 'auto':
+#
+#   docker run --rm debian:trixie-slim apt-mark showmanual | wc -l   ->  0
+#   docker run --rm debian:trixie-slim apt-mark showauto   | wc -l   -> 78
+#
+# Ne segue che 'apt-mark showmanual' sull'immagine costruita restituisce
+# esattamente i pacchetti che il Containerfile ha installato di proposito,
+# senza rumore di fondo da sottrarre. La sottrazione della linea di base
+# resta comunque nel gate: il giorno in cui l'immagine base cambiasse
+# politica, il check continuerebbe a funzionare invece di annegare in 78
+# falsi positivi.
+#
+# Conseguenza voluta: se il Containerfile reinstalla esplicitamente un
+# pacchetto gia' presente nella base (per esempio 'apt-get install
+# ca-certificates'), quel pacchetto passa a 'manual' e L2.6 pretende che sia
+# dichiarato in profiles/. E' la regola giusta: se e' abbastanza importante
+# da installarlo a mano, e' abbastanza importante da dichiararlo.
+#
+# Rigenerare solo quando cambia l'immagine base:
+#   docker run --rm debian:trixie-slim apt-mark showmanual | sort
+#
+# Base di riferimento: debian:trixie-slim@sha256:3a39a0592364

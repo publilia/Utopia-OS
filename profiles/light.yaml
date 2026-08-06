@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: light
+description: >-
+  Profilo per hardware anteriore alla baseline: x86-64-v2, meno RAM, nessuna
+  garanzia di AVX2. Sessione grafica ridotta.
+arch_baseline: x86-64-v2
+
+# x86-64-v2 e non v3 perche' v3 richiede AVX2, che manca sui processori
+# anteriori a Haswell e su alcune linee Atom e Celeron recenti. Chi ha quel
+# ferro non deve restare fuori.
+#
+# Conseguenza da tenere presente: i modelli locali quantizzati girano molto
+# piu' lentamente senza AVX2. Non e' un profilo per l'inferenza in CPU.
+packages:
+  - linux-image-amd64
+  - systemd
+  - systemd-boot
+  - systemd-resolved
+  - systemd-zram-generator
+  - dbus-broker
+  - udev
+  - kmod
+  - libpam-systemd
+
+  - btrfs-progs
+  - dosfstools
+  - e2fsprogs
+  - util-linux
+
+  - iproute2
+  - ca-certificates
+  - curl
+  - openssh-client
+
+  - podman
+  - crun
+  - fuse-overlayfs
+  - uidmap
+
+  - git
+  - bash
+  - less
+  - vim-tiny
+  - jq
+  - zoxide
+
+  - libsecret-tools
+
+  # Sessione grafica minima: sway e foot, senza waybar ne' portali GTK.
+  # Sul perche' sway e non niri, vedi la nota in dev.yaml.
+  - sway
+  - foot
+  - fuzzel
+  - xdg-user-dirs
+  - seatd
+
+  - sudo
+  - procps
+
+system:
+  slices:
+    - agents.slice
+    - interactive.slice
+  sysctl:
+    - 90-utopia.conf
+  zram: zram-generator.conf
+
+notes: >-
+  Su questo profilo zram conta piu' che sul profilo dev: le macchine con meno
+  RAM sono quelle che traggono piu' vantaggio dalla compressione in memoria.

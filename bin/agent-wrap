@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# agent-wrap — mette i CLI AI dentro agents.slice per default.
+#
+# PERCHE' ESISTE
+#
+# agents.slice limita CPU e memoria solo ai processi che ci finiscono dentro,
+# e prima di questo wrapper l'unica cosa che li metteva dentro era ricordarsi
+# di digitare 'agentctl run'. Chi lanciava 'claude' da un terminale normale
+# otteneva un processo nella slice utente predefinita, libero di consumare
+# tutta la macchina: cioe' esattamente il comportamento che questa
+# distribuzione esiste per evitare, ottenuto nel modo piu' naturale possibile.
+#
+# La protezione non puo' dipendere dalla memoria dell'utente.
+#
+# COME FUNZIONA
+#
+# In /usr/local/bin ci sono symlink a questo script chiamati come gli agenti
+# (claude, codex, gemini, grok, aider). /usr/local/bin precede /usr/bin nel
+# PATH, quindi il symlink viene trovato per primo. Il wrapper riesegue il
+# binario vero dentro uno scope transitorio in agents.slice.
+#
+# NIENTE MAGIA INVISIBILE
+#
+# Un wrapper che agisce di nascosto e' un debito: chi indaga trova un
+# comportamento che non spiega. Quindi:
+#   - stampa una riga su stderr dicendo cosa sta facendo, la prima volta
+#   - 'agent-wrap --which NOME' dice dove punta e cosa eseguirebbe
+#   - UTOPIA_NO_WRAP=1 lo disattiva per una singola invocazione
+#   - waybar mostra il carico della slice, quindi l'effetto e' visibile
+
+set -uo pipefail
+
+VERSION="0.1.0"
+SLICE="${UTOPIA_AGENTS_SLICE:-agents.slice}"
+SELF="$(basename "$0")"
+
+usage() {
+  cat <<'HELP'
+agent-wrap — esegue i CLI AI dentro agents.slice
+
+USO
+    <nome-agente> [argomenti]        invocato tramite symlink
+    agent-wrap --which <nome>        mostra cosa verrebbe eseguito
+    agent-wrap --list                elenca gli agenti avvolti
+
+OPZIONI
+    --which <nome>  percorso del binario reale e comando risultante
+    --list          agenti per cui esiste un symlink
+    -h, --help      mostra questo messaggio
+    -V, --version   mostra la versione
+
+AMBIENTE
+    UTOPIA_NO_WRAP=1        esegue il binario reale senza slice
+    UTOPIA_AGENTS_SLICE     slice da usare (default agents.slice)
+    UTOPIA_WRAP_QUIET=1     non stampare la riga informativa
+
+PERCHE'
+    Senza questo wrapper agents.slice protegge solo chi si ricorda di
+    digitare 'agentctl run'. Un agente lanciato normalmente potrebbe
+    consumare tutta la macchina, che e' il problema che Utopia OS esiste
+    per risolvere.
+
+    Non e' magia nascosta: 'agent-wrap --which claude' mostra esattamente
+    cosa viene eseguito, e UTOPIA_NO_WRAP=1 lo disattiva.
+HELP
+}
+
+AGENTS="claude codex gemini grok aider"
+
+# Trova il binario reale, saltando i symlink che puntano a questo script.
+real_binary() {
+  local name="$1" p
+  while IFS= read -r p; do
+    [ -x "$p" ] || continue
+    # Salta se e' questo script (o un link a questo script).
+    local t; t="$(readlink -f "$p" 2>/dev/null || printf '%s' "$p")"
+    [ "$t" = "$(readlink -f "$0" 2>/dev/null)" ] && continue
+    printf '%s\n' "$p"; return 0
+  done < <(type -aP "$name" 2>/dev/null)
+  return 1
+}
+
+case "${1:-}" in
+  -h|--help)    [ "$SELF" = agent-wrap ] && { usage; exit 0; } ;;
+  -V|--version) [ "$SELF" = agent-wrap ] && { printf 'agent-wrap %s\n' "$VERSION"; exit 0; } ;;
+  --list)
+    for a in $AGENTS; do
+      if real_binary "$a" >/dev/null 2>&1; then
+        printf '%-10s avvolto  -> %s\n' "$a" "$(real_binary "$a")"
+      else
+        printf '%-10s non installato\n' "$a"
+      fi
+    done
+    exit 0 ;;
+  --which)
+    n="${2:-}"; [ -n "$n" ] || { printf 'agent-wrap: indicare un nome\n' >&2; exit 2; }
+    if b="$(real_binary "$n")"; then
+      printf 'binario reale: %s\n' "$b"
+      printf 'eseguito come: systemd-run --user --scope --slice=%s -- %s ...\n' "$SLICE" "$b"
+    else
+      printf '%s non e'\'' installato. Installalo con: aitools install %s\n' "$n" "$n"
+      exit 1
+    fi
+    exit 0 ;;
+esac
+
+# Invocato direttamente senza sottocomando: mostra l'uso.
+if [ "$SELF" = agent-wrap ]; then usage; exit 0; fi
+
+# --- percorso normale: siamo un symlink col nome di un agente -----------------
+
+BIN="$(real_binary "$SELF")" || {
+  printf '%s non e'\'' installato.\n' "$SELF" >&2
+  printf 'Installalo dalle fonti ufficiali con: aitools install %s\n' "$SELF" >&2
+  exit 127
+}
+
+# Disattivazione esplicita, o systemd-run non disponibile: esegui direttamente.
+# Meglio un agente senza slice che un agente che non parte.
+if [ "${UTOPIA_NO_WRAP:-0}" = 1 ] || ! command -v systemd-run >/dev/null 2>&1; then
+  exec "$BIN" "$@"
+fi
+
+# Se siamo GIA' dentro la slice non annidare un altro scope.
+if [ -r /proc/self/cgroup ] && grep -q "$SLICE" /proc/self/cgroup 2>/dev/null; then
+  exec "$BIN" "$@"
+fi
+
+if [ "${UTOPIA_WRAP_QUIET:-0}" != 1 ]; then
+  printf '\033[2m[utopia] %s in %s — CPU e memoria limitate, il desktop resta reattivo\033[0m\n' \
+    "$SELF" "$SLICE" >&2
+fi
+
+# --scope: unita' transitoria nella slice, con stdin e stdout del terminale
+# preservati. Senza --scope systemd-run creerebbe un servizio, e un agente
+# interattivo senza terminale non serve a niente.
+exec systemd-run --user --scope --quiet \
+     --slice="$SLICE" \
+     --unit="utopia-$SELF-$$" \
+     --description="$SELF sotto Utopia OS" \
+     -- "$BIN" "$@"

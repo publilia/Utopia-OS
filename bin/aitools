@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# aitools — installa i CLI AI al primo avvio, dalle fonti ufficiali.
+#
+# R2: nessuno di questi strumenti sta dentro l'immagine. Claude Code e Grok
+# Build sono proprietari e non ridistribuibili; Codex CLI e Gemini CLI sono
+# liberi ma escono ogni settimana, e impacchettarli significherebbe spedire
+# software vecchio il giorno del rilascio.
+#
+# Gli endpoint qui sotto vanno verificati a ogni esecuzione, non creduti:
+# sono cambiati piu' volte negli ultimi dodici mesi. Un endpoint che non
+# risponde 200 marca lo strumento come degradato e non ferma gli altri.
+
+set -euo pipefail
+
+VERSION="0.1.0"
+STATE_DIR="${UTOPIA_AITOOLS_STATE:-$HOME/.local/state/utopia}"
+DRY_RUN=0
+
+usage() {
+  cat <<'HELP'
+aitools — installa i CLI AI dalle fonti ufficiali
+
+USO
+    aitools <comando> [opzioni]
+
+COMANDI
+    list                    elenca gli strumenti conosciuti e il loro stato
+    check                   verifica che gli endpoint ufficiali rispondano
+    install [strumento...]  installa gli strumenti indicati, o tutti
+    auth [strumento]        wizard credenziali, scrive nel keyring di sistema
+    doctor                  cosa e' installato e autenticato, senza stampare
+                            il valore delle chiavi
+    endpoints               stampa gli endpoint usati, uno per riga
+
+OPZIONI
+    --dry-run               non installa niente, risolve solo gli endpoint
+    -h, --help              mostra questo messaggio
+    -V, --version           mostra la versione
+
+CREDENZIALI
+    Le chiavi vanno nel keyring di sistema via libsecret. Mai in ~/.bashrc,
+    mai in un file versionato, mai in una variabile d'ambiente resa
+    persistente in un dotfile.
+
+NOTE
+    Nessuno strumento e' preinstallato nell'immagine, per due ragioni
+    diverse: Claude Code e Grok Build sono proprietari e non
+    ridistribuibili; Codex CLI e Gemini CLI hanno rilasci settimanali.
+
+    Claude Code e' il solo caso con un repository apt firmato ufficiale: su
+    Debian e' la via preferibile, perche' la firma la verifica apt e non uno
+    script scaricato con curl.
+HELP
+}
+
+die() { printf 'aitools: %s\n' "$1" >&2; exit "${2:-1}"; }
+
+# nome|metodo|endpoint da verificare|nota
+tools_table() {
+  cat <<'TOOLS'
+claude-code|apt|https://downloads.claude.ai/keys/claude-code.asc|repo apt firmato, canale stable
+codex|npm|https://registry.npmjs.org/@openai/codex|pacchetto con scope, Node 22+
+grok|script|https://x.ai/cli/install.sh|richiede SuperGrok o X Premium+
+gemini|npm|https://registry.npmjs.org/@google/gemini-cli|verificare il nome a ogni build
+aider|pip|https://pypi.org/simple/aider-install/|aider-install poi aider
+ollama|script|https://ollama.com/install.sh|modelli locali, AVX2 garantito su v3
+TOOLS
+}
+
+http_status() {
+  command -v curl >/dev/null 2>&1 || { printf '000\n'; return; }
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 15 -L "$1" 2>/dev/null || printf '000\n'
+}
+
+cmd_endpoints() { tools_table | cut -d'|' -f3; }
+
+cmd_list() {
+  printf '%-14s %-8s %s\n' STRUMENTO METODO NOTA
+  while IFS='|' read -r name method _ note; do
+    printf '%-14s %-8s %s\n' "$name" "$method" "$note"
+  done < <(tools_table)
+}
+
+cmd_check() {
+  local degraded=0
+  while IFS='|' read -r name method url _; do
+    local code; code="$(http_status "$url")"
+    if [ "$code" = 200 ]; then
+      printf '  ok        %-14s %s %s\n' "$name" "$code" "$url"
+    else
+      printf '  degradato %-14s %s %s\n' "$name" "$code" "$url"
+      degraded=$((degraded + 1))
+    fi
+  done < <(tools_table)
+
+  mkdir -p "$STATE_DIR"
+  printf '%s degradati su %s\n' "$degraded" "$(tools_table | wc -l)" \
+    > "$STATE_DIR/endpoints.status"
+
+  # Un endpoint degradato non fa fallire la build: registra e continua.
+  if [ "$degraded" -gt 0 ]; then
+    printf '\n%s strumenti degradati, gli altri restano installabili\n' "$degraded"
+  fi
+  return 0
+}
+
+install_claude_code() {
+  # Il solo strumento con repository apt firmato: la firma la verifica apt.
+  # L'impronta va confrontata prima di fidarsi della chiave.
+  local fpr_atteso="31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '  dry-run   claude-code via apt, impronta attesa %s\n' "$fpr_atteso"
+    return 0
+  fi
+  sudo install -d -m 0755 /etc/apt/keyrings
+  sudo curl -fsSL https://downloads.claude.ai/keys/claude-code.asc \
+       -o /etc/apt/keyrings/claude-code.asc
+  local fpr
+  fpr="$(gpg --show-keys --with-colons /etc/apt/keyrings/claude-code.asc \
+          2>/dev/null | awk -F: '/^fpr:/{print $10; exit}')"
+  if [ "$fpr" != "$fpr_atteso" ]; then
+    sudo rm -f /etc/apt/keyrings/claude-code.asc
+    die "impronta della chiave inattesa: $fpr (attesa $fpr_atteso)"
+  fi
+  printf 'deb [signed-by=/etc/apt/keyrings/claude-code.asc] https://downloads.claude.ai/claude-code/apt/stable stable main\n' \
+    | sudo tee /etc/apt/sources.list.d/claude-code.list >/dev/null
+  sudo apt-get update && sudo apt-get install -y claude-code
+}
+
+cmd_install() {
+  local wanted=("$@")
+  if [ "${#wanted[@]}" -eq 0 ]; then
+    mapfile -t wanted < <(tools_table | cut -d'|' -f1)
+  fi
+  for name in "${wanted[@]}"; do
+    local row; row="$(tools_table | grep "^$name|" || true)"
+    [ -n "$row" ] || { printf '  ignoto   %s\n' "$name"; continue; }
+    local method url; method="$(printf '%s' "$row" | cut -d'|' -f2)"
+    url="$(printf '%s' "$row" | cut -d'|' -f3)"
+
+    local code; code="$(http_status "$url")"
+    if [ "$code" != 200 ]; then
+      printf '  degradato %-14s endpoint %s risponde %s, salto\n' "$name" "$url" "$code"
+      continue
+    fi
+    if [ "$DRY_RUN" = 1 ]; then
+      printf '  dry-run   %-14s %s %s\n' "$name" "$method" "$url"
+      continue
+    fi
+    case "$name" in
+      claude-code) install_claude_code ;;
+      codex)  npm install -g @openai/codex ;;
+      gemini) npm install -g @google/gemini-cli ;;
+      grok)   curl -fsSL https://x.ai/cli/install.sh | bash ;;
+      aider)  pip install --user aider-install && aider-install ;;
+      ollama) curl -fsSL https://ollama.com/install.sh | sh ;;
+    esac
+  done
+}
+
+cmd_auth() {
+  command -v secret-tool >/dev/null 2>&1 \
+    || die "secret-tool assente: installare libsecret-tools" 127
+  local name="${1:-}"
+  [ -n "$name" ] || die "indicare lo strumento: aitools auth <strumento>"
+  printf 'Chiave per %s (non verra' "$name"
+  printf "'"
+  printf ' mostrata): '
+  # secret-tool legge da stdin e non stampa nulla.
+  secret-tool store --label="utopia: $name" service utopia tool "$name"
+  printf 'salvata nel keyring\n'
+}
+
+cmd_doctor() {
+  printf '%-14s %-12s %s\n' STRUMENTO INSTALLATO AUTENTICATO
+  while IFS='|' read -r name _ _ _; do
+    local bin="$name" inst=no auth=no
+    [ "$name" = claude-code ] && bin=claude
+    command -v "$bin" >/dev/null 2>&1 && inst=si
+    if command -v secret-tool >/dev/null 2>&1 \
+       && secret-tool lookup service utopia tool "$name" >/dev/null 2>&1; then
+      auth=si   # presenza, non valore: la chiave non viene mai stampata
+    fi
+    printf '%-14s %-12s %s\n' "$name" "$inst" "$auth"
+  done < <(tools_table)
+}
+
+main() {
+  local args=()
+  for a in "$@"; do
+    case "$a" in
+      --dry-run) DRY_RUN=1 ;;
+      *) args+=("$a") ;;
+    esac
+  done
+  set -- ${args[@]+"${args[@]}"}
+
+  case "${1:-}" in
+    -h|--help|help|'') usage; exit 0 ;;
+    -V|--version)      printf 'aitools %s\n' "$VERSION"; exit 0 ;;
+  esac
+  local cmd="$1"; shift
+  case "$cmd" in
+    list)      cmd_list ;;
+    check)     cmd_check ;;
+    install)   cmd_install "$@" ;;
+    auth)      cmd_auth "$@" ;;
+    doctor)    cmd_doctor ;;
+    endpoints) cmd_endpoints ;;
+    *)         die "comando sconosciuto: $cmd (vedi aitools --help)" 2 ;;
+  esac
+}
+
+main "$@"

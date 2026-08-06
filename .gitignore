@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Artefatti di build: qcow2, immagini, report intermedi del loop.
+/output/
+*.qcow2
+*.raw
+*.iso
+
+# CA locali dell'ambiente di build: configurazione di rete della macchina,
+# non codice del progetto. Vedi docker/extra-ca/README.md.
+docker/extra-ca/*.crt
+docker/extra-ca/*.pem
+
+# Log dei gate
+/tests/**/*.log
+/.gate-logs/

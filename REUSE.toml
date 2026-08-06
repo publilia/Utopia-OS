@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Annotazioni REUSE per i file che non possono portare un header SPDX.
+# Verificato dal gate L2.4.
+
+version = 1
+SPDX-PackageName = "Utopia OS"
+SPDX-PackageSupplier = "Alessandro Ruggiero"
+SPDX-PackageDownloadLocation = "https://github.com/publilia/Utopia-OS"
+
+# NOTICE e LICENSE sono testi legali: un header SPDX in cima li altererebbe.
+[[annotations]]
+path = ["NOTICE", "LICENSE"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Alessandro Ruggiero"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# JSON non ammette commenti, quindi questi file non possono portare l'header.
+[[annotations]]
+path = ["tests/golden/*.json", "LOOP-STATE.json"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Alessandro Ruggiero"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# I golden file sono output catturato: un header li farebbe differire
+# dall'output reale del comando, che e' proprio cio' che il gate confronta.
+[[annotations]]
+path = "tests/golden/agentctl-help.txt"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Alessandro Ruggiero"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Le CA locali in docker/extra-ca/ NON sono annotate qui, e la loro assenza da
+# questo file e' la correzione, non una dimenticanza.
+#
+# reuse salta i file ignorati da git, quindi i .crt esclusi da .gitignore sono
+# gia' fuori dal perimetro del lint. Annotarli li avrebbe RIPORTATI dentro:
+# un'annotazione e' una dichiarazione che il file appartiene al progetto.
+#
+# Il tentativo intermedio — un LicenseRef con il suo file di testo in LICENSES/
+# — passava il lint solo quando i certificati erano presenti sul disco. Su un
+# checkout pulito quel file di licenza risultava "unused", e reuse fallisce
+# sulle licenze non usate: il gate avrebbe dipeso dalla presenza di file
+# locali non versionati, cioe' avrebbe dato esiti diversi sulla stessa
+# revisione.
+
+# Artefatti di build.
+[[annotations]]
+path = ["output/**", "**.qcow2"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Alessandro Ruggiero"
+SPDX-License-Identifier = "GPL-3.0-or-later"

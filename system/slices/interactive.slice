@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[Unit]
+Description=Risorse garantite per la sessione interattiva
+Documentation=https://github.com/publilia/Utopia-OS
+Before=slices.target
+
+[Slice]
+# Peso alto contro i 20 di agents.slice. E' la meta' della misura L3.5: 40
+# processi in busy loop dentro agents.slice non devono portare la latenza di
+# input qui sopra i 100 ms.
+CPUWeight=1000
+
+# La memoria della sessione non va mai messa sotto pressione dal recupero
+# pagine: il desktop che fa swap e' il sintomo che questa distro esiste per
+# eliminare.
+MemoryLow=2G
+
+# Nessun MemoryMax: la sessione interattiva e' il carico che l'utente ha
+# chiesto. Se qualcosa deve cedere, cede agents.slice.
+
+IOWeight=500
+
+[Install]
+WantedBy=slices.target

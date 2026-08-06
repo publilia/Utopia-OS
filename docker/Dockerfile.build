@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Ambiente di build e verifica per il loop a 5 livelli.
+# Costruisci:  docker build -t utopia-build -f docker/Dockerfile.build .
+# Esegui:      docker run --rm -it --privileged \
+#                --device /dev/kvm \
+#                -v "$PWD":/work -w /work \
+#                utopia-build
+#
+# --privileged serve a podman annidato e a bootc-image-builder.
+# --device /dev/kvm serve al gate L3: senza, il boot in QEMU e' emulato
+# e i tempi misurati diventano privi di significato.
+
+FROM debian:trixie-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV LANG=C.UTF-8
+
+# Toolchain immagini: costruzione OCI, conversione in qcow2, avvio reale
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      podman buildah skopeo crun fuse-overlayfs \
+      qemu-system-x86 qemu-utils ovmf \
+      dosfstools e2fsprogs btrfs-progs \
+      netavark passt nftables iptables \
+      gdisk fdisk mtools \
+    && rm -rf /var/lib/apt/lists/*
+
+# Perche' gdisk, fdisk e mtools: image/mkdisk.sh costruisce il disco avviabile
+# SENZA montare niente.
+#
+# Non e' una scelta di stile. Il kernel di molti runner CI — e di questo
+# ambiente, una microVM Firecracker — non ha il modulo btrfs:
+#
+#   grep btrfs /proc/filesystems  ->  nessun risultato
+#   mount /dev/loop0 /mnt         ->  unknown filesystem type 'btrfs'
+#
+# Quindi il percorso classico (losetup, mount, copia, umount) e' impraticabile
+# a prescindere dai privilegi. La via che funziona ovunque:
+#
+#   mkfs.btrfs --rootdir --subvol   popola btrfs e crea i sottovolumi a freddo
+#   mformat + mcopy (mtools)        popolano la ESP FAT32 senza montarla
+#   sgdisk (gdisk)                  scrive la tabella GPT su un file
+#
+# Beneficio collaterale: la build non ha bisogno di privilegi di mount, quindi
+# gira anche dove --privileged non e' concesso.
+
+# Configurazione di podman annidato. Tre inciampi, tutti e tre silenziosi
+# fino al momento in cui il gate L1.1 non riesce a costruire niente.
+#
+# 1. registries.conf — Debian non installa un elenco di registri di ricerca.
+#    Senza, "FROM debian:trixie-slim" non risolve e podman risponde
+#    'short-name did not resolve to an alias'.
+#
+# 2. default_ulimits — podman prova a impostare RLIMIT_NOFILE a 1048576 e
+#    RLIMIT_NPROC al massimo dell'host. Dentro un container esterno con
+#    limiti piu' bassi, setrlimit fallisce con 'Operation not permitted' e
+#    crun non parte. I valori qui sotto stanno sotto qualsiasi limite
+#    esterno ragionevole e bastano a una build.
+#
+# 3. netavark ha bisogno di nft: senza nftables installato la rete del
+#    container non si configura e la build muore a 'unable to execute nft'.
+#    Ma installarlo non basta ovunque: sotto Docker Desktop su WSL2 il kernel
+#    non supporta le regole che netavark scrive, e la build muore con
+#
+#      netavark: nftables error: nft did not return successfully
+#      while applying ruleset
+#
+#    firewall_driver = "iptables" fa usare a netavark il backend iptables, che
+#    WSL2 supporta. Insieme a --network=host sulle invocazioni che non hanno
+#    bisogno di una rete isolata, copre entrambi i casi.
+#
+# 4. pids_limit = 0 — necessario sui runner GitHub Actions. La gerarchia
+#    cgroup annidata li' non delega il controller 'pids', e crun rifiuta di
+#    partire:
+#
+#      Error: OCI runtime error: crun: controller `pids` is not available
+#      under /sys/fs/cgroup/libpod_parent/libpod-<id>/cgroup.controllers
+#
+#    Con pids_limit = 0 podman non chiede alcun limite di processi, quindi non
+#    tocca quel controller. Non e' un indebolimento di cio' che si misura: e'
+#    un limite del CONTAINER DI PROVA che ispeziona l'immagine, non una
+#    proprieta' dell'immagine. TasksMax=4096 in agents.slice, che e' il limite
+#    che conta davvero, resta intatto.
+#
+# 5. cgroup_manager = cgroupfs — esplicito invece che dedotto. Dentro un
+#    container non c'e' un systemd a cui delegare i cgroup, e lasciarlo
+#    implicito significa dipendere da cosa podman indovina sull'ambiente.
+RUN mkdir -p /etc/containers \
+    && printf 'unqualified-search-registries = ["docker.io"]\n' \
+         > /etc/containers/registries.conf \
+    && printf '[containers]\ndefault_ulimits = ["nofile=8192:8192", "nproc=4096:4096"]\npids_limit = 0\n[network]\nfirewall_driver = "iptables"\n[engine]\nruntime = "crun"\ncgroup_manager = "cgroupfs"\n' \
+         > /etc/containers/containers.conf
+
+# cgroup v1 e' ancora la realta' di molti runner CI. Il warning di podman v5
+# non aggiunge niente e sporca l'output dei gate.
+ENV PODMAN_IGNORE_CGROUPSV1_WARNING=1
+
+# Gate L1: shellcheck, validazione schema, systemd-analyze
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      shellcheck systemd python3 python3-pip python3-venv jq yq \
+    && rm -rf /var/lib/apt/lists/*
+
+# Gate L2: segreti, licenze
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      git curl ca-certificates gnupg openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+
+# CA aggiuntive. Serve dove l'uscita HTTPS passa da un proxy che ri-termina
+# il TLS (proxy aziendale, sandbox CI, mirror interno): senza la CA, pip e
+# curl vedono un certificato self-signed e la build muore a meta'.
+# La cartella docker/extra-ca/ puo' restare vuota: in quel caso il blocco e'
+# un no-op e la build resta identica su una rete non intercettata.
+COPY docker/extra-ca/ /usr/local/share/ca-certificates/extra-ca/
+RUN update-ca-certificates >/dev/null 2>&1 \
+    && printf 'CA di sistema attive: %s\n' \
+         "$(grep -c 'BEGIN CERTIFICATE' /etc/ssl/certs/ca-certificates.crt)"
+
+# Gli strumenti Python non leggono il trust store di sistema per default:
+# certifi ha il proprio bundle. Puntarli al bundle di sistema significa che
+# una CA aggiunta sopra vale per tutti, non solo per curl.
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    PIP_CERT=/etc/ssl/certs/ca-certificates.crt
+
+RUN python3 -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir \
+         check-jsonschema reuse pyyaml requests
+ENV PATH="/opt/venv/bin:${PATH}"
+
+# gitleaks non e' in Debian: binario ufficiale dalle release GitHub.
+# Versione fissata e checksum verificato, come richiesto per l'uso in CI:
+# senza il confronto sha256 questo RUN sarebbe un curl|tar non verificato.
+ARG GITLEAKS_VERSION=8.28.0
+ARG GITLEAKS_SHA256=a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb
+RUN curl -fsSL -o /tmp/gitleaks.tar.gz \
+      "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+    && echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks \
+    && rm /tmp/gitleaks.tar.gz \
+    && gitleaks version
+
+# bootc-image-builder gira come container, non come pacchetto.
+# Lo invoca il gate L3 tramite il podman di questa immagine:
+#   podman run --rm -it --privileged \
+#     -v ./output:/output \
+#     -v /var/lib/containers/storage:/var/lib/containers/storage \
+#     quay.io/centos-bootc/bootc-image-builder:latest \
+#     --type qcow2 localhost/utopia:test
+
+WORKDIR /work
+
+CMD ["/bin/bash"]

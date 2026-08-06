@@ -1,0 +1,116 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: dev
+description: >-
+  Profilo predefinito. Desktop niri, podman, snapshot btrfs per progetto e
+  separazione delle risorse fra agenti e sessione interattiva.
+arch_baseline: x86-64-v3
+default: true
+
+# Questo elenco e' la sola fonte di verita' dei pacchetti: il Containerfile
+# lo legge con yq e installa da qui. Il gate L2.6 confronta il risultato con
+# apt-mark showmanual, quindi Containerfile e profilo non possono divergere
+# senza che un gate lo dica.
+packages:
+  # --- base avviabile ---
+  - linux-image-amd64
+  - systemd
+  - systemd-boot
+  - systemd-resolved
+  - systemd-timesyncd
+  - systemd-zram-generator
+  - dbus-broker
+  - udev
+  - kmod
+  - init-system-helpers
+  - libpam-systemd
+  # policykit-1 e' un pacchetto di transizione rimosso in trixie: i suoi
+  # contenuti stanno in polkitd (il demone) e pkexec (il binario setuid).
+  - polkitd
+  - pkexec
+
+  # --- filesystem e recupero ---
+  - btrfs-progs
+  - dosfstools
+  - e2fsprogs
+  - util-linux
+  - coreutils
+
+  # --- rete ---
+  - iproute2
+  - iputils-ping
+  - ca-certificates
+  - curl
+  - openssh-client
+
+  # --- container: R5, i tool di sicurezza vivono qui e non in apt ---
+  - podman
+  - crun
+  - fuse-overlayfs
+  - passt
+  - netavark
+  - uidmap
+  - distrobox
+
+  # --- strumenti di lavoro ---
+  - git
+  - bash
+  - bash-completion
+  - less
+  - vim-tiny
+  - jq
+  - zoxide
+  - fzf
+  - ripgrep
+
+  # --- credenziali nel keyring: R6, mai in un dotfile ---
+  - libsecret-tools
+  - gnome-keyring
+
+  # --- sessione grafica ---
+  #
+  # sway e non niri. niri non e' pacchettizzato in Debian trixie, e le
+  # VARIABILI DI PROGETTO indicano sway come alternativa prevista proprio per
+  # questo caso. Installare niri fuori archivio significherebbe compilarlo da
+  # sorgente e mantenerlo a mano dentro l'immagine, che contraddice lo spirito
+  # di R1: il software di base viene da Debian, con la sua cadenza di patch.
+  #
+  # Da rivedere se e quando niri entra in Debian o in backports: la
+  # sostituzione e' un cambio di una riga qui e in light.yaml.
+  - sway
+  - swaybg
+  - swayidle
+  - swaylock
+  - foot
+  - fuzzel
+  - waybar
+  - xdg-user-dirs
+  - xdg-desktop-portal
+  - xdg-desktop-portal-gtk
+  - nautilus
+  - seatd
+
+  # notifiche del desktop: serve ad avvisare quando un loop va in pressione
+  - libnotify-bin
+  - mako-notifier
+
+  # --- diagnostica ---
+  - sudo
+  - procps
+  - htop
+  - strace
+
+system:
+  slices:
+    - agents.slice
+    - interactive.slice
+  sysctl:
+    - 90-utopia.conf
+  zram: zram-generator.conf
+  btrfs: subvolumes.conf
+
+notes: >-
+  Nessun CLI AI e' presente in questo elenco, e non e' una dimenticanza: R2
+  vieta di impacchettarli. Li installa bin/aitools al primo avvio dalle fonti
+  ufficiali.

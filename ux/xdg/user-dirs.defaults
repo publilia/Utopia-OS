@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Reperibilita' delle cartelle di progetto.
+#
+# DOCUMENTS punta a work/ perche' il file manager si apra sui progetti e non
+# su una cartella Documenti vuota (misura L3.11, criterio C1 del rubric L4).
+# Un utente nuovo non deve leggere documentazione per trovare il proprio
+# lavoro: deve aprire il file manager e vederlo.
+
+DESKTOP=Desktop
+DOCUMENTS=work
+DOWNLOAD=Downloads
+MUSIC=Music
+PICTURES=Pictures
+PUBLICSHARE=Public
+TEMPLATES=Templates
+VIDEOS=Videos

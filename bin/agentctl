@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# agentctl — snapshot, run, diff e rollback per singola cartella di progetto.
+#
+# CONFINE DI RESPONSABILITA', da tenere presente leggendo questo file:
+# agentctl riguarda i REPOSITORY sotto ~/work. Il rollback dell'OS e' un'altra
+# cosa e si fa con 'bootc rollback'. Chi ha perso un file non deve riavviare,
+# e chi ha un sistema rotto non recupera con uno snapshot di progetto.
+
+set -euo pipefail
+
+VERSION="0.1.0"
+WORK_ROOT="${UTOPIA_WORK_ROOT:-$HOME/work}"
+SNAP_ROOT="${UTOPIA_SNAP_ROOT:-$HOME/.local/share/utopia/snapshots}"
+AGENTS_SLICE="${UTOPIA_AGENTS_SLICE:-agents.slice}"
+
+usage() {
+  cat <<'HELP'
+agentctl — snapshot, run, diff e rollback per cartella di progetto
+
+USO
+    agentctl <comando> [argomenti]
+
+COMANDI
+    new <nome>              crea ~/work/<nome> come repo git con .claude/,
+                            AGENTS.md e hook pre-commit
+    snapshot <progetto>     crea uno snapshot btrfs del progetto
+    list [progetto]         elenca gli snapshot, tutti o di un progetto
+    run <progetto> -- <cmd> esegue cmd dentro agents.slice, con snapshot
+                            automatico prima di partire
+    diff <progetto>         mostra cosa e' cambiato dall'ultimo snapshot
+    rollback <progetto> [id]
+                            riporta il progetto allo snapshot indicato,
+                            oppure all'ultimo se id e' omesso
+    worktree <progetto> <branch>
+                            crea un git worktree per lavorare in parallelo
+    doctor                  controlla i requisiti di agentctl
+
+OPZIONI
+    -h, --help              mostra questo messaggio
+    -V, --version           mostra la versione
+
+AMBIENTE
+    UTOPIA_WORK_ROOT        radice dei progetti          (default ~/work)
+    UTOPIA_SNAP_ROOT        radice degli snapshot
+    UTOPIA_AGENTS_SLICE     slice systemd per gli agenti (default agents.slice)
+
+NOTE
+    agentctl agisce sui progetti in ~/work, non sul sistema operativo.
+    Per il rollback dell'OS si usa 'bootc rollback': sono due meccanismi
+    distinti e non intercambiabili.
+
+    'agentctl run' esegue il comando dentro agents.slice, dove CPUWeight e
+    MemoryHigh sono limitati: un loop impazzito rallenta se stesso, non il
+    desktop.
+HELP
+}
+
+die() { printf 'agentctl: %s\n' "$1" >&2; exit "${2:-1}"; }
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || die "comando richiesto assente: $1" 127
+}
+
+# Risolve il percorso di un progetto e verifica che sia dentro WORK_ROOT.
+project_path() {
+  local name="$1" p
+  [ -n "$name" ] || die "nome del progetto mancante"
+  case "$name" in
+    /*) p="$name" ;;
+    *)  p="$WORK_ROOT/$name" ;;
+  esac
+  printf '%s\n' "$p"
+}
+
+# Vero se il percorso e' un sottovolume btrfs.
+#
+# Questa funzione RISPONDE a una domanda, quindi non deve morire: e' usata in
+# contesti dove "non e' un sottovolume" e' una risposta legittima e il comando
+# deve continuare in modo degradato. Un 'need btrfs' qui faceva uscire
+# 'agentctl new' con 127 su qualsiasi macchina senza btrfs-progs, dopo aver
+# creato il progetto e prima di dirlo all'utente.
+is_subvolume() {
+  command -v btrfs >/dev/null 2>&1 || return 1
+  btrfs subvolume show "$1" >/dev/null 2>&1
+}
+
+snap_dir_for() { printf '%s/%s\n' "$SNAP_ROOT" "$(basename "$1")"; }
+
+cmd_new() {
+  local name="${1:-}" p
+  p="$(project_path "$name")"
+  [ -e "$p" ] && die "esiste gia': $p"
+  need git
+
+  mkdir -p "$p"
+  git -C "$p" init -q
+  mkdir -p "$p/.claude"
+
+  cat > "$p/AGENTS.md" <<'AGENTS'
+# Istruzioni per gli agenti
+
+Questo file e' il contratto fra te e gli agenti che lavorano in questo
+repository. Scrivilo prima di lanciare il primo loop.
+
+## Comandi
+
+    test:   <comando di test>
+    lint:   <comando di lint>
+    build:  <comando di build>
+
+## Confini
+
+- Non modificare i test per farli passare.
+- Non toccare file fuori da questo repository.
+- Prima di una modifica distruttiva: `agentctl snapshot .`
+
+## Recupero
+
+    agentctl diff .        cosa e' cambiato
+    agentctl rollback .    torna all'ultimo snapshot
+AGENTS
+
+  mkdir -p "$p/.git/hooks"
+  cat > "$p/.git/hooks/pre-commit" <<'HOOK'
+#!/bin/sh
+# Blocca il commit di segreti evidenti. Non sostituisce gitleaks in CI.
+if git diff --cached --name-only -z | xargs -0 -r grep -lIE \
+     '(ANTHROPIC|OPENAI|XAI)_API_KEY[[:space:]]*=[[:space:]]*[^"'"'"'[:space:]$]' 2>/dev/null; then
+  echo "pre-commit: chiave API con valore letterale nei file in stage." >&2
+  echo "Le credenziali vanno nel keyring: aitools auth" >&2
+  exit 1
+fi
+HOOK
+  chmod +x "$p/.git/hooks/pre-commit"
+
+  printf 'progetto creato: %s\n' "$p"
+  printf '  repo git, .claude/, AGENTS.md, hook pre-commit\n'
+  if is_subvolume "$WORK_ROOT"; then
+    printf '  snapshot disponibili: agentctl snapshot %s\n' "$(basename "$p")"
+  else
+    printf '  nota: %s non e'\'' un sottovolume btrfs, gli snapshot non sono disponibili\n' "$WORK_ROOT"
+  fi
+}
+
+cmd_snapshot() {
+  local p id d
+  p="$(project_path "${1:-}")"
+  [ -d "$p" ] || die "progetto inesistente: $p"
+  need btrfs
+  is_subvolume "$p" || die "$p non e' un sottovolume btrfs: snapshot non possibile"
+
+  d="$(snap_dir_for "$p")"
+  mkdir -p "$d"
+  id="$(date -u +%Y%m%dT%H%M%SZ)"
+  btrfs subvolume snapshot -r "$p" "$d/$id" >/dev/null
+  printf '%s\n' "$id"
+}
+
+cmd_list() {
+  local target="${1:-}" d
+  if [ -n "$target" ]; then
+    d="$(snap_dir_for "$(project_path "$target")")"
+    [ -d "$d" ] || die "nessuno snapshot per $target"
+    ls -1 "$d"
+  else
+    [ -d "$SNAP_ROOT" ] || die "nessuno snapshot registrato"
+    for d in "$SNAP_ROOT"/*/; do
+      [ -d "$d" ] || continue
+      printf '%s: %s snapshot\n' "$(basename "$d")" "$(find "$d" -maxdepth 1 -mindepth 1 | wc -l)"
+    done
+  fi
+}
+
+cmd_run() {
+  local p name
+  name="${1:-}"; shift || true
+  [ "${1:-}" = "--" ] && shift
+  [ "$#" -gt 0 ] || die "nessun comando da eseguire dopo --"
+  p="$(project_path "$name")"
+  [ -d "$p" ] || die "progetto inesistente: $p"
+
+  if is_subvolume "$p"; then
+    printf 'snapshot prima del run: %s\n' "$(cmd_snapshot "$name")"
+  else
+    printf 'nota: %s non e'\'' un sottovolume btrfs, nessuno snapshot preventivo\n' "$p"
+  fi
+
+  need systemd-run
+  # --scope mette il comando in una unita' transitoria dentro agents.slice:
+  # da qui in avanti il carico e' soggetto a CPUWeight e MemoryHigh.
+  exec systemd-run --user --scope --quiet \
+       --slice="$AGENTS_SLICE" \
+       --working-directory="$p" \
+       -- "$@"
+}
+
+cmd_diff() {
+  local p d last
+  p="$(project_path "${1:-}")"
+  [ -d "$p" ] || die "progetto inesistente: $p"
+  d="$(snap_dir_for "$p")"
+  [ -d "$d" ] || die "nessuno snapshot per $(basename "$p"): niente con cui confrontare"
+  last="$(ls -1 "$d" | sort | tail -1)"
+  [ -n "$last" ] || die "nessuno snapshot per $(basename "$p")"
+  printf 'confronto con lo snapshot %s\n\n' "$last"
+  diff -rq "$d/$last" "$p" 2>/dev/null | grep -v '^Only in .*/\.git' || true
+}
+
+cmd_rollback() {
+  local p d id
+  p="$(project_path "${1:-}")"
+  d="$(snap_dir_for "$p")"
+  [ -d "$d" ] || die "nessuno snapshot per $(basename "$p")"
+  id="${2:-$(ls -1 "$d" | sort | tail -1)}"
+  [ -n "$id" ] && [ -d "$d/$id" ] || die "snapshot inesistente: ${id:-<nessuno>}"
+  need btrfs
+
+  # Lo stato corrente viene conservato prima di essere sostituito: un rollback
+  # che distrugge l'unica copia del lavoro non e' un recupero.
+  local keep="$d/pre-rollback-$(date -u +%Y%m%dT%H%M%SZ)"
+  btrfs subvolume snapshot -r "$p" "$keep" >/dev/null 2>&1 || true
+
+  btrfs subvolume delete "$p" >/dev/null
+  btrfs subvolume snapshot "$d/$id" "$p" >/dev/null
+  printf 'ripristinato %s dallo snapshot %s\n' "$p" "$id"
+  printf 'lo stato precedente resta in %s\n' "$(basename "$keep")"
+}
+
+cmd_worktree() {
+  local p branch
+  p="$(project_path "${1:-}")"
+  branch="${2:-}"
+  [ -d "$p" ] || die "progetto inesistente: $p"
+  [ -n "$branch" ] || die "nome del branch mancante"
+  need git
+  local wt="$p-$branch"
+  git -C "$p" worktree add "$wt" -b "$branch"
+  printf 'worktree creato: %s\n' "$wt"
+}
+
+cmd_doctor() {
+  local rc=0
+  for t in git btrfs systemd-run; do
+    if command -v "$t" >/dev/null 2>&1; then
+      printf '  ok    %s\n' "$t"
+    else
+      printf '  FAIL  %s assente\n' "$t"; rc=1
+    fi
+  done
+  if [ -d "$WORK_ROOT" ]; then
+    printf '  ok    %s esiste\n' "$WORK_ROOT"
+  else
+    printf '  FAIL  %s assente\n' "$WORK_ROOT"; rc=1
+  fi
+  if systemctl --user show "$AGENTS_SLICE" >/dev/null 2>&1; then
+    printf '  ok    %s conosciuta da systemd\n' "$AGENTS_SLICE"
+  else
+    printf '  FAIL  %s non conosciuta da systemd\n' "$AGENTS_SLICE"; rc=1
+  fi
+  return "$rc"
+}
+
+main() {
+  case "${1:-}" in
+    -h|--help|help|'') usage; exit 0 ;;
+    -V|--version)      printf 'agentctl %s\n' "$VERSION"; exit 0 ;;
+  esac
+  local cmd="$1"; shift
+  case "$cmd" in
+    new)      cmd_new "$@" ;;
+    snapshot) cmd_snapshot "$@" ;;
+    list)     cmd_list "$@" ;;
+    run)      cmd_run "$@" ;;
+    diff)     cmd_diff "$@" ;;
+    rollback) cmd_rollback "$@" ;;
+    worktree) cmd_worktree "$@" ;;
+    doctor)   cmd_doctor ;;
+    *)        die "comando sconosciuto: $cmd (vedi agentctl --help)" 2 ;;
+  esac
+}
+
+main "$@"

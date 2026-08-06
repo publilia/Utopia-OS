@@ -1,0 +1,302 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# utopia-selftest — autodiagnosi al primo avvio, su console.
+#
+# PERCHE' ESISTE
+#
+# Rende l'avvio osservabile da fuori. Su console seriale systemd smette di
+# stampare lo stato dopo il flush del journal, quindi leggendo un log di boot
+# non si capisce se graphical.target sia stato raggiunto ne' se le slice
+# funzionino: manca esattamente l'informazione che serve.
+#
+# Questo script stampa su /dev/console cio' che il gate L3 deve sapere, in un
+# formato che una macchina puo' leggere. Non e' un test: e' cio' che consente
+# ai test di esistere.
+#
+# NON gira su un'immagine normale. Si attiva solo con utopia.selftest=1 sulla
+# riga di comando del kernel. Una diagnostica sempre accesa sarebbe rumore per
+# l'utente.
+#
+# Le righe cominciano con SELFTEST: cosi' il parser del gate L3 le distingue dal
+# resto del log di boot senza euristiche.
+
+set -uo pipefail
+
+VERSION="0.1.0"
+
+usage() {
+  cat <<'HELP'
+utopia-selftest — autodiagnosi al primo avvio
+
+USO
+    utopia-selftest [--force]
+
+OPZIONI
+    --force         esegui anche senza utopia.selftest=1 nel cmdline
+    -h, --help      mostra questo messaggio
+    -V, --version   mostra la versione
+
+NOTE
+    Attivato dal parametro kernel utopia.selftest=1, aggiunto da
+    image/mkdisk.sh --verbose-boot. Le righe di esito iniziano con
+    "SELFTEST:" perche' il gate L3 le legge dalla console seriale.
+HELP
+}
+
+FORCE=0
+case "${1:-}" in
+  -h|--help)    usage; exit 0 ;;
+  -V|--version) printf 'utopia-selftest %s\n' "$VERSION"; exit 0 ;;
+  --force)      FORCE=1 ;;
+esac
+
+if [ "$FORCE" != 1 ] && ! grep -q 'utopia.selftest=1' /proc/cmdline 2>/dev/null; then
+  exit 0
+fi
+
+# NIENTE tee su /dev/console qui.
+#
+# La prima versione faceva 'exec > >(tee -a /dev/console)' mentre l'unita' ha
+# gia' StandardOutput=journal+console: ogni riga arrivava alla console due
+# volte, per due strade diverse. Il log del primo avvio era interamente
+# duplicato e illeggibile. Basta scrivere su stdout e lasciare a systemd il
+# compito di instradarlo.
+say() { printf 'SELFTEST: %s\n' "$*"; }
+
+say "==== inizio autodiagnosi Utopia OS ===="
+say "os-release: $(. /etc/os-release 2>/dev/null && printf '%s' "$PRETTY_NAME")"
+say "hostname: $(hostname 2>/dev/null)"
+say "kernel: $(uname -r)"
+
+# --- target raggiunti ---------------------------------------------------------
+for t in multi-user.target graphical.target; do
+  if systemctl is-active --quiet "$t" 2>/dev/null; then
+    say "target $t: ATTIVO"
+  else
+    say "target $t: NON attivo ($(systemctl is-active "$t" 2>/dev/null))"
+  fi
+done
+
+# --- tempo di avvio -----------------------------------------------------------
+# Riportato ma NON confrontato con la soglia di 25 s: in emulazione senza KVM
+# il numero non significa niente, e il confronto lo fa il gate L3 solo quando
+# /dev/kvm esiste. Vedi ESCALATION.md E2.
+if command -v systemd-analyze >/dev/null 2>&1; then
+  say "systemd-analyze: $(systemd-analyze time 2>/dev/null | head -1)"
+  if grep -q 'utopia.emulated' /proc/cmdline 2>/dev/null; then
+    say "NOTA: avvio emulato, i tempi non sono confrontabili con le soglie"
+  fi
+fi
+
+# --- slice --------------------------------------------------------------------
+for s in agents.slice interactive.slice; do
+  if systemctl show "$s" >/dev/null 2>&1; then
+    say "$s: presente CPUWeight=$(systemctl show -p CPUWeight --value "$s" 2>/dev/null) MemoryHigh=$(systemctl show -p MemoryHigh --value "$s" 2>/dev/null)"
+  else
+    say "$s: ASSENTE"
+  fi
+done
+
+# --- filesystem e sottovolumi -------------------------------------------------
+say "radice: $(findmnt -no FSTYPE,SOURCE / 2>/dev/null | tr -s ' ')"
+if command -v btrfs >/dev/null 2>&1; then
+  n="$(btrfs subvolume list / 2>/dev/null | wc -l)"
+  say "sottovolumi btrfs: $n"
+  btrfs subvolume list / 2>/dev/null | awk '{print $NF}' | while read -r sv; do
+    say "  sottovolume: $sv"
+  done
+fi
+
+# --- memoria e zram -----------------------------------------------------------
+say "memoria: $(free -m | awk '/^Mem:/{printf "usata %s MB su %s MB", $3, $2}')"
+if [ -e /dev/zram0 ]; then
+  say "zram: $(awk '/zram0/{printf "attivo, %s MB, priorita %s", int($3/1024), $5}' /proc/swaps 2>/dev/null)"
+else
+  say "zram: ASSENTE"
+fi
+# Uno swap su file su questa distribuzione e' un errore di configurazione: lo
+# swap e' zram. Il valore va calcolato prima, non dentro l'interpolazione: la
+# prima versione usava ${_:-nessuno} e finiva per ripetere la riga di zram.
+_swapfile="$(awk '$2=="file"{print $1}' /proc/swaps 2>/dev/null | head -1)"
+if [ -n "$_swapfile" ]; then
+  say "swap su disco: $_swapfile — errore di configurazione, lo swap deve essere zram"
+else
+  say "swap su disco: nessuno, come previsto"
+fi
+
+# --- sysctl -------------------------------------------------------------------
+say "vm.swappiness: $(sysctl -n vm.swappiness 2>/dev/null)"
+say "inotify watches: $(sysctl -n fs.inotify.max_user_watches 2>/dev/null)"
+
+# --- utente e reperibilita' ---------------------------------------------------
+u="$(awk -F: '$3>=1000 && $3<65534 {print $1; exit}' /etc/passwd)"
+say "utente: ${u:-NESSUNO}"
+if [ -n "$u" ]; then
+  h="$(getent passwd "$u" | cut -d: -f6)"
+  # L3.8: work/ deve essere visibile nella prima schermata e il README esistere.
+  say "work/: $([ -d "$h/work" ] && echo presente || echo ASSENTE)"
+  say "work/README.md: $([ -f "$h/work/README.md" ] && echo presente || echo ASSENTE)"
+  say "config sway: $([ -f "$h/.config/sway/config" ] && echo presente || echo ASSENTE)"
+  say "config waybar: $([ -f "$h/.config/waybar/config" ] && echo presente || echo ASSENTE)"
+fi
+
+# --- wrapper degli agenti -----------------------------------------------------
+# La garanzia centrale: un agente lanciato normalmente finisce in agents.slice.
+for a in claude codex gemini grok aider; do
+  p="$(command -v "$a" 2>/dev/null || true)"
+  if [ -n "$p" ] && [ "$(readlink -f "$p")" = /usr/bin/agent-wrap ]; then
+    say "wrapper $a: attivo"
+  else
+    say "wrapper $a: NON attivo (${p:-non nel PATH})"
+  fi
+done
+
+# --- sessione grafica ---------------------------------------------------------
+#
+# ATTESA PRIMA DI GIUDICARE.
+#
+# L'unita' ha After=graphical.target, ma l'autologin su tty1 e' asincrono:
+# agetty deve aprire la sessione, bash deve leggere .bash_profile, e solo
+# allora esiste una risposta da leggere. Senza attendere, questo blocco
+# fotografa una corsa e non uno stato, e riporterebbe "sway NON in esecuzione,
+# nessun sessione.log" ogni volta che arriva primo — cioe' una diagnosi
+# sbagliata che sembra un difetto del sistema.
+#
+# In emulazione senza KVM questo tratto e' lentissimo, da cui i 120 s. Il
+# margine c'e': TimeoutStartSec dell'unita' e' 300.
+#
+# L'attesa termina appena c'e' qualcosa da dire, quindi su una macchina veloce
+# non costa niente. Se scade, lo scrive: un timeout dichiarato e' un dato,
+# un timeout silenzioso e' un depistaggio.
+# SOLO I FILE DI QUESTO AVVIO CONTANO.
+#
+# La prima versione attendeva l'esistenza di sessione.log. Su un disco riusato
+# quel file c'e' sempre, lasciato dall'avvio precedente: l'attesa finiva dopo 0
+# secondi e l'autodiagnosi dichiarava "sway NON in esecuzione" mentre il login
+# era ancora in corso. Un dato vecchio indistinguibile da uno nuovo mi ha fatto
+# scrivere due diagnosi sbagliate di fila.
+#
+# boot_id cambia a ogni avvio, quindi confrontarlo distingue le due cose in modo
+# esatto e senza euristiche sui tempi di modifica.
+BOOT_ID="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"
+
+sessione_di_questo_avvio() {
+  local s
+  for s in /home/*/.local/state/utopia/sessione.log; do
+    [ -f "$s" ] || continue
+    if [ -n "$BOOT_ID" ] && grep -q "boot_id=$BOOT_ID" "$s" 2>/dev/null; then
+      printf '%s\n' "$s"
+      return 0
+    fi
+  done
+  return 1
+}
+
+WAIT_SESSIONE="${UTOPIA_SELFTEST_WAIT:-120}"
+waited=0
+while [ "$waited" -lt "$WAIT_SESSIONE" ]; do
+  pgrep -x sway >/dev/null 2>&1 && break
+  sessione_di_questo_avvio >/dev/null && break
+  sleep 2
+  waited=$((waited + 2))
+done
+if [ "$waited" -ge "$WAIT_SESSIONE" ]; then
+  say "attesa sessione: SCADUTA dopo ${waited}s senza sway ne' sessione.log di questo avvio"
+else
+  say "attesa sessione: ${waited}s"
+fi
+
+# Un file rimasto da prima va detto, non usato in silenzio.
+for s in /home/*/.local/state/utopia/sessione.log; do
+  [ -f "$s" ] || continue
+  grep -q "boot_id=$BOOT_ID" "$s" 2>/dev/null \
+    || say "ATTENZIONE: $s e' di un avvio precedente, lo ignoro"
+done
+
+# La decisione va riportata SEMPRE, non solo quando qualcosa e' andato storto.
+#
+# Nella prima versione sessione.log si stampava solo nel ramo di fallimento, e
+# al primo avvio in cui sway partiva davvero non c'era modo di sapere PERCHE'
+# fosse partito — cioe' quale dei due test di console avesse risposto. Un log
+# che compare solo in caso di guasto conferma le ipotesi invece di metterle
+# alla prova.
+SESSIONE="$(sessione_di_questo_avvio)" || SESSIONE=''
+
+# sway.log non contiene un boot_id, quindi la sua freschezza si deduce da
+# sessione.log: se questo avvio ha deciso di lanciare sway, .bash_profile ha
+# troncato sway.log subito prima, e cio' che c'e' dentro e' di adesso.
+#
+# Se non lo ha deciso, il file e' di un avvio precedente e va etichettato. Le
+# righe di sway.log dell'avvio scorso mi hanno fatto attribuire a questa corsa
+# un "Backend commit failed" che era di quella prima: e' il tipo di errore che
+# sembra una scoperta e invece e' un residuo.
+mostra_sway_log() {
+  local l
+  for l in /home/*/.local/state/utopia/sway.log; do
+    [ -f "$l" ] || continue
+    if [ -n "$SESSIONE" ] && grep -q 'decisione=avvio_sway' "$SESSIONE" 2>/dev/null; then
+      say "ultime righe di $l (di questo avvio):"
+    else
+      say "ultime righe di $l (DI UN AVVIO PRECEDENTE, questo non ha lanciato sway):"
+    fi
+    tail -8 "$l" 2>/dev/null | while IFS= read -r line; do say "  | $line"; done
+  done
+}
+
+if [ -n "$SESSIONE" ]; then
+  say "decisione di sessione da $SESSIONE:"
+  while IFS= read -r line; do say "  | $line"; done < "$SESSIONE"
+fi
+
+if pgrep -x sway >/dev/null 2>&1; then
+  say "sway: IN ESECUZIONE (pid $(pgrep -x sway | head -1))"
+
+  # waybar viene lanciata da sway con exec_always, quindi arriva DOPO sway.
+  # L'attesa qui sopra esce appena vede sway, e chiedere di waybar nello stesso
+  # istante misurava una corsa: al primo avvio con sway funzionante ho letto
+  # "waybar: non in esecuzione" e stavo per prenderlo per un difetto suo.
+  # In emulazione qualche secondo di ritardo e' la norma, non un guasto.
+  wb=0
+  while [ "$wb" -lt "${UTOPIA_SELFTEST_WAIT_BAR:-60}" ]; do
+    pgrep -x waybar >/dev/null 2>&1 && break
+    sleep 2
+    wb=$((wb + 2))
+  done
+  if pgrep -x waybar >/dev/null 2>&1; then
+    say "waybar: IN ESECUZIONE (dopo ${wb}s)"
+  else
+    say "waybar: NON in esecuzione dopo ${wb}s di attesa"
+    mostra_sway_log
+  fi
+else
+  say "sway: NON in esecuzione"
+
+  # sway.log esiste solo se sway e' stato lanciato. Se .bash_profile ha deciso
+  # di non lanciarlo, quel file non c'e' e senza sessione.log l'autodiagnosi
+  # diceva soltanto "NON in esecuzione", che e' il sintomo senza la causa.
+  # Quella riga da sola ha fatto perdere un avvio intero a congetturare su
+  # XDG_VTNR: la variabile la scrive pam_systemd, ma non c'era niente che
+  # dicesse se fosse quello il termine falso.
+  [ -n "$SESSIONE" ] \
+    || say "nessun sessione.log di questo avvio: .bash_profile non e' stato eseguito, quindi l'autologin non ha aperto una shell di login"
+
+  mostra_sway_log
+fi
+
+# --- doctor -------------------------------------------------------------------
+if command -v doctor >/dev/null 2>&1; then
+  doctor 2>&1 | while IFS= read -r line; do say "doctor | $line"; done
+fi
+
+# --- unita' fallite -----------------------------------------------------------
+failed="$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | tr '\n' ' ')"
+if [ -n "${failed// /}" ]; then
+  say "UNITA FALLITE: $failed"
+else
+  say "nessuna unita fallita"
+fi
+
+say "==== fine autodiagnosi ===="
+exit 0

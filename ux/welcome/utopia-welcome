@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# utopia-welcome — schermata di primo avvio.
+#
+# Criteri del rubric L4 che questa schermata deve soddisfare:
+#   C1  si capisce dove stanno i progetti senza leggere documentazione
+#   C4  il percorso di recupero dopo un run distruttivo e' evidente
+#   C7  da login a sessione agente attiva senza cercare nulla
+#   C8  nessun gergo non spiegato
+#
+# Su C8: qui non compaiono le parole slice, cgroup, sottovolume, bootc, COW ne'
+# zram. Sono i termini giusti nella documentazione tecnica e i termini sbagliati
+# in una schermata che una persona vede al primo minuto. Cio' che conta e' che
+# capisca cosa fare, non come e' implementato.
+#
+# Solo bash e coreutils: nessuna dipendenza da aggiungere a profiles/.
+
+set -uo pipefail
+
+VERSION="0.1.0"
+WORK_ROOT="${UTOPIA_WORK_ROOT:-$HOME/work}"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/utopia/welcome-visto"
+
+usage() {
+  cat <<'HELP'
+utopia-welcome — schermata di primo avvio di Utopia OS
+
+USO
+    utopia-welcome [opzioni]
+
+OPZIONI
+    --force         mostra la schermata anche se e' gia' stata vista
+    --reset         dimentica di averla mostrata, riapparira' al login
+    --no-color      nessuna sequenza di colore
+    -h, --help      mostra questo messaggio
+    -V, --version   mostra la versione
+
+NOTE
+    Al login la schermata appare una volta sola. Dopo, resta raggiungibile
+    digitando 'utopia-welcome'.
+HELP
+}
+
+FORCE=0; NOCOLOR=0
+for a in "$@"; do
+  case "$a" in
+    --force)    FORCE=1 ;;
+    --no-color) NOCOLOR=1 ;;
+    --reset)    rm -f "$STATE"
+                echo "la schermata riapparirà al prossimo login"; exit 0 ;;
+    -h|--help)  usage; exit 0 ;;
+    -V|--version) printf 'utopia-welcome %s\n' "$VERSION"; exit 0 ;;
+    *) printf 'utopia-welcome: opzione sconosciuta: %s\n' "$a" >&2; exit 2 ;;
+  esac
+done
+
+if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ] || [ "$NOCOLOR" = 1 ]; then
+  B=''; D=''; C=''; Z=''
+else
+  B=$'\033[1m'; D=$'\033[2m'; C=$'\033[36m'; Z=$'\033[0m'
+fi
+
+# Senza --force appare una volta sola: una schermata di benvenuto che torna a
+# ogni login smette di essere un benvenuto e diventa un ostacolo.
+if [ "$FORCE" = 0 ] && [ -f "$STATE" ]; then
+  exit 0
+fi
+
+# Un solo heredoc invece di venti printf.
+#
+# Il motivo e' concreto: la versione a printf conteneva 'si apre gia'"'"' qui',
+# cioe' un formato con un %s e due argomenti, e printf riusa il formato per gli
+# argomenti in eccesso — la riga veniva stampata due volte e a meta'. Dentro un
+# heredoc l'apostrofo e' un carattere come gli altri e quella classe di errori
+# non esiste.
+cat <<TESTO
+
+  ${B}Utopia OS${Z}
+  ${D}un desktop che non si blocca quando un agente impazzisce${Z}
+
+  ${B}I tuoi progetti stanno in${Z} ${C}${WORK_ROOT}${Z}
+  ${D}Uno per cartella. Il gestore file si apre già qui.${Z}
+
+  ${B}Per cominciare${Z}
+      agentctl new mio-progetto     crea la cartella e il repository
+      cd ${WORK_ROOT}/mio-progetto
+
+  ${B}Prima di lasciar lavorare un agente${Z}
+      agentctl snapshot .           salva com'è adesso
+
+  ${B}Se l'agente combina un guaio${Z}
+      agentctl diff .               cosa ha cambiato
+      agentctl rollback .           annulla tutto
+
+  ${B}Gli assistenti AI non sono preinstallati${Z}
+      aitools install               li scarica dalle fonti ufficiali
+      aitools auth claude-code      salva la chiave in cassaforte
+  ${D}Le chiavi non finiscono mai in un file di configurazione.${Z}
+
+  ${B}Se qualcosa non torna${Z}
+      doctor                        controlla il sistema e dice cosa fare
+
+  ${D}Leggi ${WORK_ROOT}/README.md — dieci righe, spiega la convenzione.${Z}
+  ${D}Questa schermata torna digitando: utopia-welcome${Z}
+
+TESTO
+
+mkdir -p "$(dirname "$STATE")" 2>/dev/null && : > "$STATE" 2>/dev/null || true
+exit 0

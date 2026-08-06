@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 Alessandro Ruggiero
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Configurazione di gitleaks per il gate L2.3.
+#
+# Estende le regole predefinite: l'obiettivo e' restringere il perimetro, non
+# le regole. Nessuna regola e' disattivata.
+#
+# Perche' serve: la scansione dell'albero di lavoro (--no-git) vede anche
+# output/, dove mkdisk.sh deposita un qcow2 che contiene un intero filesystem
+# Debian. Gitleaks lo esamina byte per byte e trova corrispondenze dentro
+# binari e chiavi host generate al primo avvio. Non sono segreti del progetto:
+# sono un artefatto di build che non viene mai versionato.
+#
+# Escludere l'artefatto NON e' un indebolimento: i file versionati restano
+# tutti nel perimetro, ed e' su quelli che R6 si applica.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Artefatti di build, mai versionati"
+paths = [
+  '''^output/''',
+  '''\.qcow2$''',
+  '''\.raw$''',
+  '''\.iso$''',
+  '''^docker/extra-ca/''',
+]
