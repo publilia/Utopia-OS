@@ -60,10 +60,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 #
 # 3. netavark ha bisogno di nft: senza nftables installato la rete del
 #    container non si configura e la build muore a 'unable to execute nft'.
+#
+# 4. pids_limit = 0 — necessario sui runner GitHub Actions. La gerarchia
+#    cgroup annidata li' non delega il controller 'pids', e crun rifiuta di
+#    partire:
+#
+#      Error: OCI runtime error: crun: controller `pids` is not available
+#      under /sys/fs/cgroup/libpod_parent/libpod-<id>/cgroup.controllers
+#
+#    Con pids_limit = 0 podman non chiede alcun limite di processi, quindi non
+#    tocca quel controller. Non e' un indebolimento di cio' che si misura: e'
+#    un limite del CONTAINER DI PROVA che ispeziona l'immagine, non una
+#    proprieta' dell'immagine. TasksMax=4096 in agents.slice, che e' il limite
+#    che conta davvero, resta intatto.
+#
+# 5. cgroup_manager = cgroupfs — esplicito invece che dedotto. Dentro un
+#    container non c'e' un systemd a cui delegare i cgroup, e lasciarlo
+#    implicito significa dipendere da cosa podman indovina sull'ambiente.
 RUN mkdir -p /etc/containers \
     && printf 'unqualified-search-registries = ["docker.io"]\n' \
          > /etc/containers/registries.conf \
-    && printf '[containers]\ndefault_ulimits = ["nofile=8192:8192", "nproc=4096:4096"]\n[engine]\nruntime = "crun"\n' \
+    && printf '[containers]\ndefault_ulimits = ["nofile=8192:8192", "nproc=4096:4096"]\npids_limit = 0\n[engine]\nruntime = "crun"\ncgroup_manager = "cgroupfs"\n' \
          > /etc/containers/containers.conf
 
 # cgroup v1 e' ancora la realta' di molti runner CI. Il warning di podman v5
