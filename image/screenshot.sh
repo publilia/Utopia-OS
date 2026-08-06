@@ -162,5 +162,6 @@ log "Schermata: $OUT ($(stat -c %s "$OUT") byte)"
 printf '\n'
 log "Cosa dice il sistema di se stesso"
 grep -a 'SELFTEST:' "$LOG" 2>/dev/null | tr -d '\r' | sed 's/.*SELFTEST: //' \
-  | awk '!seen[$0]++' | grep -aE 'sway|waybar|target graphical|utente|work/' \
+  | awk '!seen[$0]++' \
+  | grep -aE 'sway|waybar|target graphical|utente|work/|decisione|tty=|XDG_VTNR' \
   | sed 's/^/    /' || printf '    (nessuna autodiagnosi nel log)\n'

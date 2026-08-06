@@ -349,18 +349,79 @@ else
 fi
 
 # --- shellcheck sugli script fuori da bin/ ------------------------------------
-# L1.3 copre bin/ come da prompt. ux/ contiene shell eseguibile che nessun
-# altro check guardava.
+#
+# L1.3 copre bin/ come da prompt. ux/ contiene shell che nessun altro check
+# guardava.
+#
+# LA SELEZIONE NON PUO' DIPENDERE DAL FILESYSTEM.
+#
+# La prima versione selezionava con -perm -u+x. Su un checkout Linux prendeva
+# due file; su Docker Desktop, che monta il filesystem di Windows con drvfs e
+# riporta 0777 su tutto, prendeva tutti e dieci — e shellcheck si metteva ad
+# analizzare JSON (waybar/config), CSS (waybar/style.css), TOML (foot.ini) e
+# Markdown come se fossero shell. Sei "fallimenti" che non erano difetti:
+# '/*' non e' un commento sh perche' style.css non e' sh.
+#
+# Correggere questo NON e' allentare una soglia. Un linter di shell puntato su
+# un CSS non misura la qualita' del CSS ne' quella della shell: non misurava
+# niente. E' lo stesso errore della prima versione del test NOBTRFS qui sopra e
+# del LicenseRef in REUSE.toml — un check il cui esito dipende dall'ambiente
+# invece che dall'artefatto.
+#
+# Nel dubbio, il conto: sul mio contesto la selezione passa da 2 file a 3,
+# perche' .bash_profile non era in nessuna delle voci -name e su Linux non era
+# eseguibile. Il file che decide se sway parte non veniva analizzato da nessuno.
+# La rete larga sbagliata nascondeva un buco vero.
+#
+# Ora la selezione e' una proprieta' del contenuto: shebang di shell, oppure
+# uno dei dotfile che bash carica per contratto e che non hanno shebang.
+# E i file che DEVONO essere analizzati sono nominati, cosi' un selettore che
+# torna a perderli fallisce invece di passare piu' silenziosamente.
+
+is_shell_file() {
+  local f="$1"
+  case "$(basename "$f")" in
+    *.sh|*.bash|.bashrc|.bash_profile|.bash_logout|.profile) return 0 ;;
+  esac
+  head -n 1 "$f" 2>/dev/null | grep -qE '^#!.*/(env +)?(bash|sh|dash)( |$)'
+}
+
+UX_SEL="$WORK/ux-shell"
+: > "$UX_SEL"
+while IFS= read -r s; do
+  is_shell_file "$s" && printf '%s\n' "${s#"$REPO_ROOT"/}" >> "$UX_SEL"
+done < <(find "$REPO_ROOT/ux" -type f | sort)
+
+# Il contratto: questi tre sono shell e vanno analizzati sempre.
+for must in ux/skel/.bashrc ux/skel/.bash_profile ux/welcome/utopia-welcome; do
+  if grep -qxF "$must" "$UX_SEL"; then
+    ok "selezionato per shellcheck: $must"
+  else
+    bad "$must non selezionato: la shell di avvio sessione resterebbe non analizzata"
+  fi
+done
+
+# Il complemento: questi non sono shell e non devono finirci. Senza questa
+# meta' il selettore potrebbe tornare a prendere tutto e nessuno lo saprebbe.
+for never in ux/waybar/style.css ux/waybar/config ux/skel/.config/foot/foot.ini \
+             ux/skel/work/README.md ux/sway/config; do
+  if grep -qxF "$never" "$UX_SEL"; then
+    bad "$never selezionato per shellcheck ma non e' shell: il selettore prende troppo"
+  else
+    ok "escluso da shellcheck (non e' shell): $never"
+  fi
+done
+
 if command -v shellcheck >/dev/null 2>&1; then
-  found=0
-  while IFS= read -r s; do
-    found=$((found + 1))
-    assert_exit_zero "shellcheck ${s#"$REPO_ROOT"/}" \
-      shellcheck -S error --external-sources "$s"
-  done < <(find "$REPO_ROOT/ux" -type f \
-             \( -name '*.sh' -o -name '.bashrc' -o -name '.profile' \
-                -o -perm -u+x \) 2>/dev/null)
-  [ "$found" -gt 0 ] && info "$found script in ux/ analizzati"
+  n_ux="$(grep -c . "$UX_SEL")"
+  if [ "$n_ux" -lt 3 ]; then
+    bad "solo $n_ux script di shell in ux/: il check non ha abbastanza da misurare"
+  fi
+  while IFS= read -r rel; do
+    assert_exit_zero "shellcheck $rel" \
+      shellcheck -S error --external-sources "$REPO_ROOT/$rel"
+  done < "$UX_SEL"
+  info "$n_ux script di shell in ux/ analizzati"
 else
   bad "shellcheck assente: eseguire dentro docker/Dockerfile.build"
 fi

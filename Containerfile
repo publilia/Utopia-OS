@@ -106,6 +106,47 @@ COPY ux/waybar/style.css /etc/skel/.config/waybar/style.css
 # leggere documentazione (criterio C1 del rubric L4, misura L3.8).
 RUN mkdir -p /etc/skel/work
 
+# --- Modi dei file: fissati qui, non ereditati dal contesto di build ---------
+#
+# COPY preserva il modo del file sorgente, e il contesto di build non e' una
+# fonte affidabile di permessi. Docker Desktop monta il filesystem di Windows
+# con drvfs, che riporta 0777 su tutto perche' NTFS non ha i bit di modo POSIX.
+#
+# Misurato, non supposto: stessa revisione, due contesti.
+#
+#   contesto Linux     /usr/lib/systemd/system/agents.slice   644
+#   contesto Windows   /usr/lib/systemd/system/agents.slice   777
+#
+# e 26 file scrivibili da tutti nell'immagine costruita su Windows contro zero
+# in quella costruita su Linux. Fra quei 26 c'erano agents.slice e
+# utopia-selftest.service: una unit systemd modificabile da qualunque utente
+# locale viene eseguita da root al boot successivo con il contenuto che quello
+# utente ci ha messo. Non e' igiene, e' escalation locale.
+#
+# Il difetto non stava nella macchina di chi costruisce: stava qui, in un
+# Containerfile che si fidava del contesto. Solo /usr/bin/* aveva un chmod
+# esplicito, ed era l'unica parte che restava corretta su entrambi.
+#
+# PERCHE' QUESTO BLOCCO STA PRIMA DI useradd
+#
+# useradd --create-home copia /etc/skel nella home. Se lo skel e' 0777 quando
+# viene copiato, la home nasce 0777 e un chmod successivo su /etc/skel non la
+# raggiunge piu'. Il primo tentativo aveva un solo blocco alla fine del file, e
+# la verifica interna piu' sotto lo ha smentito elencando otto file sotto
+# /home/utopia. Sistemare la sorgente e' l'unico modo che copre anche la copia.
+RUN set -eu; \
+    for f in /usr/lib/systemd/system/agents.slice \
+             /usr/lib/systemd/system/interactive.slice \
+             /usr/lib/sysctl.d/90-utopia.conf \
+             /usr/lib/systemd/zram-generator.conf \
+             /usr/share/utopia/btrfs-subvolumes.conf \
+             /etc/xdg/user-dirs.defaults; do \
+      chmod 0644 "$f"; \
+    done; \
+    chmod 0755 /usr/share/utopia; \
+    find /etc/skel -type d -exec chmod 0755 {} +; \
+    find /etc/skel -type f -exec chmod 0644 {} +
+
 # --- Utente e primo avvio ----------------------------------------------------
 #
 # Senza bootc non c'e' nessuno che crei l'utente al primo avvio, quindi lo
@@ -232,6 +273,38 @@ RUN chmod 0755 /usr/bin/utopia-selftest \
 
 COPY NOTICE /usr/share/doc/utopia/NOTICE
 COPY LICENSES/ /usr/share/doc/utopia/LICENSES/
+
+# Secondo blocco di modi: solo per cio' che viene copiato DOPO il primo, cioe'
+# la unit dell'autodiagnosi e la documentazione di licenza. Vedi il commento
+# esteso al primo blocco per il motivo.
+RUN set -eu; \
+    chmod 0644 /usr/lib/systemd/system/utopia-selftest.service; \
+    find /usr/share/doc/utopia -type d -exec chmod 0755 {} +; \
+    find /usr/share/doc/utopia -type f -exec chmod 0644 {} +
+
+# Verifica interna: niente scrivibile da tutti, in nessun punto dell'immagine.
+#
+# Sta nella build e non solo nel gate perche' un'immagine con una unit systemd
+# world-writable non deve nemmeno esistere. E' anche il check che ha smentito la
+# mia prima versione di questa correzione, elencando otto file sotto
+# /home/utopia che il chmod di allora non raggiungeva.
+#
+# Debian stock non ne ha nessuno, quindi la soglia e' zero e non una lista di
+# eccezioni. Le directory sono incluse — una ~/.config/sway scrivibile da tutti
+# lascia che qualsiasi utente locale ci depositi file — tranne quelle con lo
+# sticky bit, che e' cio' che rende legittime /tmp e /var/tmp a 1777.
+#
+# Non c'e' nessun 'chmod -R o-w /' qui di proposito: sistemare tutto in blocco
+# renderebbe questa verifica incapace di fallire, e un percorso nuovo passerebbe
+# in silenzio invece di fermare la build e farsi guardare da una persona.
+RUN ww="$(find / -xdev \( -type f -perm -0002 \
+                       -o -type d -perm -0002 ! -perm -1000 \) 2>/dev/null)"; \
+    if [ -n "$ww" ]; then \
+      echo "modi violati: scrivibile da tutti nell'immagine:" >&2; \
+      printf '%s\n' "$ww" | head -30 >&2; \
+      exit 1; \
+    fi; \
+    echo "modi verificati: niente scrivibile da tutti"
 
 # --- Struttura bootc ---------------------------------------------------------
 # /var deve essere vuoto nell'immagine: bootc lo popola al primo avvio da

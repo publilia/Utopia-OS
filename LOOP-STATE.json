@@ -6,5 +6,5 @@
   "tentativi_su_errore_corrente": 0,
   "punteggio_l4": null,
   "avviata_alle": "2026-08-05T16:47:00Z",
-  "note": "E1 risolto a L5: Debian senza bootc. L1 e L2 tutti verdi (16/16). Il sistema si avvia: graphical.target attivo, slice attive, zram attivo. L3 resta non misurabile qui per assenza di KVM (E2)."
+  "note": "E1 risolto a L5: Debian senza bootc. L1 e L2 tutti verdi (16/16). Il sistema si avvia: graphical.target attivo, slice attive, zram attivo. L3 resta non misurabile qui per assenza di KVM (E2). Due difetti trovati da una build su Windows e non da nessun gate: CRLF al checkout (script non eseguibili) e modi ereditati dal contesto di build (26 percorsi world-writable, fra cui unit systemd). Entrambi corretti alla sorgente e ora coperti da L1.8 e L1.2. sway: la decisione di .bash_profile viene registrata in sessione.log, quindi il prossimo avvio dice quale termine e' falso invece di lasciarlo congetturare."
 }

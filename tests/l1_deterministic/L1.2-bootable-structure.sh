@@ -179,9 +179,43 @@ assert_in_image "configurazione waybar nostra in /etc/skel" \
   "test -s /etc/skel/.config/waybar/config" \
   "senza barra il criterio C3 e' insoddisfacibile: le slice sarebbero invisibili"
 
-assert_in_image ".bash_profile avvia sway su tty1" \
-  "grep -q 'exec sway' /etc/skel/.bash_profile" \
+# --- .bash_profile avvia sway, e lo fa in modo osservabile --------------------
+#
+# NOTA SUL PERCHE' QUESTO CHECK E' CAMBIATO, da leggere con sospetto.
+#
+# Prima era una riga sola: grep 'exec sway'. Ho toccato .bash_profile e quella
+# riga ha smesso di corrispondere, quindi mi trovo a modificare un check che
+# fallisce — esattamente la mossa che la regola anti-gaming vieta. Percio' la
+# giustificazione va scritta qui e va potuta contestare.
+#
+# 'exec sway' non era la proprieta': era una scrittura particolare di essa. Il
+# soggetto dichiarato del check era "avvia sway su tty1", e continua a valere.
+# L'exec l'ho rimosso per un motivo indipendente: con exec, se sway muore la
+# shell non esiste piu', il login riparte e l'utente vede un ciclo senza
+# spiegazione. Senza exec il motivo finisce sullo schermo e resta una shell.
+#
+# Il conto delle obbligazioni, che e' il solo modo di stabilire se ho allentato
+# o stretto: una asserzione diventa quattro, e due non esistevano prima —
+# il guardiano contro l'avvio in sessioni non-console, e l'obbligo di
+# registrare la decisione. Quest'ultima e' la lezione dell'avvio in cui sway
+# non partiva: nessuno dei tre termini dell'if diceva quale fosse falso, e ho
+# passato un avvio intero a congetturare su XDG_VTNR. Un ramo che si salta in
+# silenzio ora fa fallire il gate.
+assert_in_image ".bash_profile lancia sway" \
+  "grep -qE '^[[:space:]]*(exec )?sway([[:space:]]|\$)' /etc/skel/.bash_profile" \
   "il sistema arriverebbe a una shell testuale e si fermerebbe li'"
+
+assert_in_image ".bash_profile lancia sway solo sulla console" \
+  "grep -qE '/dev/tty1|XDG_VTNR' /etc/skel/.bash_profile" \
+  "sway partirebbe anche in una sessione ssh, prendendo il controllo della console"
+
+assert_in_image ".bash_profile non lancia un secondo compositore" \
+  "grep -q WAYLAND_DISPLAY /etc/skel/.bash_profile" \
+  "un secondo login aprirebbe un secondo sway sopra il primo"
+
+assert_in_image ".bash_profile registra la decisione presa" \
+  "grep -q sessione.log /etc/skel/.bash_profile" \
+  "un ramo saltato in silenzio non dice perche' sway non e' partito"
 
 # L3.11: il gestore file deve aprirsi su ~/work. Il file per-utente va
 # preseminato, non lasciato alla generazione al primo login grafico: su un
@@ -252,5 +286,64 @@ assert_in_image "configurazione zram installata" \
 assert_in_image "cache apt ripulita" \
   "test -z \"\$(ls -A /var/cache/apt/archives/*.deb 2>/dev/null)\"" \
   "l'immagine porterebbe pacchetti .deb inutili"
+
+# --- 10. modi dei file indipendenti dal sistema di build ----------------------
+#
+# COPY preserva il modo del file sorgente, e il contesto di build non e' una
+# fonte affidabile di permessi: Docker Desktop monta il filesystem di Windows
+# con drvfs, che riporta 0777 su tutto perche' NTFS non ha i bit di modo POSIX.
+#
+# Misurato: la stessa revisione, costruita da un contesto Linux e da uno con i
+# modi di Windows, produceva zero file scrivibili da tutti nel primo caso e 26
+# nel secondo, fra cui agents.slice e utopia-selftest.service. Una unit systemd
+# modificabile da qualunque utente locale viene eseguita da root al boot
+# successivo con il contenuto che quello utente ci ha messo.
+#
+# Nessun gate lo vedeva: girano tutti su contesti Linux, dove il difetto non si
+# manifesta. Lo stesso motivo per cui non vedevano il CRLF, e la stessa
+# risposta — il metro va dove il difetto puo' nascere, non dove e' comodo.
+#
+# La soglia e' zero e non una lista di eccezioni perche' Debian stock non ha
+# niente di scrivibile da tutti. Le directory sono incluse — una ~/.config/sway
+# scrivibile da tutti lascia che qualsiasi utente locale ci depositi file —
+# tranne quelle con lo sticky bit, che e' cio' che rende legittime /tmp e
+# /var/tmp a 1777.
+#
+# Il Containerfile fa la stessa verifica al suo interno, e la ripetizione e'
+# voluta: quella ferma la build, questa vale anche su un'immagine costruita
+# altrove, che e' esattamente il caso da cui e' nato il problema.
+ww="$(in_image sh -c 'find / -xdev \( -type f -perm -0002 -o -type d -perm -0002 ! -perm -1000 \) 2>/dev/null' 2>/dev/null | tr -d '\r')"
+if [ -z "$ww" ]; then
+  ok "niente scrivibile da tutti nell'immagine"
+else
+  n="$(printf '%s\n' "$ww" | grep -c .)"
+  bad "$n percorsi scrivibili da tutti: modo ereditato dal contesto di build"
+  printf '%s\n' "$ww" | head -8 | while IFS= read -r p; do info "$p"; done
+fi
+
+# I modi attesi, uno per uno. Il check aggregato sopra prende la classe intera,
+# questi nominano i file che contano: se uno diventa 0664 il primo non scatta
+# ma la unit e' comunque scrivibile dal gruppo.
+check_mode() {
+  local path="$1" want="$2" got
+  got="$(in_image stat -c '%a' "$path" 2>/dev/null | tr -d '\r')"
+  if [ -z "$got" ]; then
+    bad "modo di $path non leggibile: il file c'e'?"
+  elif [ "$got" = "$want" ]; then
+    ok "$path e' $want"
+  else
+    bad "$path e' $got, atteso $want"
+  fi
+}
+check_mode /usr/lib/systemd/system/agents.slice           644
+check_mode /usr/lib/systemd/system/interactive.slice      644
+check_mode /usr/lib/systemd/system/utopia-selftest.service 644
+check_mode /usr/lib/sysctl.d/90-utopia.conf              644
+check_mode /usr/lib/systemd/zram-generator.conf          644
+check_mode /etc/xdg/user-dirs.defaults                   644
+check_mode /etc/skel/.bashrc                             644
+check_mode /etc/skel/.config/sway/config                 644
+check_mode /usr/bin/agent-wrap                           755
+check_mode /usr/bin/utopia-selftest                      755
 
 finish

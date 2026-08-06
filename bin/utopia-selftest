@@ -154,11 +154,60 @@ for a in claude codex gemini grok aider; do
 done
 
 # --- sessione grafica ---------------------------------------------------------
+#
+# ATTESA PRIMA DI GIUDICARE.
+#
+# L'unita' ha After=graphical.target, ma l'autologin su tty1 e' asincrono:
+# agetty deve aprire la sessione, bash deve leggere .bash_profile, e solo
+# allora esiste una risposta da leggere. Senza attendere, questo blocco
+# fotografa una corsa e non uno stato, e riporterebbe "sway NON in esecuzione,
+# nessun sessione.log" ogni volta che arriva primo — cioe' una diagnosi
+# sbagliata che sembra un difetto del sistema.
+#
+# In emulazione senza KVM questo tratto e' lentissimo, da cui i 120 s. Il
+# margine c'e': TimeoutStartSec dell'unita' e' 300.
+#
+# L'attesa termina appena c'e' qualcosa da dire, quindi su una macchina veloce
+# non costa niente. Se scade, lo scrive: un timeout dichiarato e' un dato,
+# un timeout silenzioso e' un depistaggio.
+WAIT_SESSIONE="${UTOPIA_SELFTEST_WAIT:-120}"
+waited=0
+while [ "$waited" -lt "$WAIT_SESSIONE" ]; do
+  pgrep -x sway >/dev/null 2>&1 && break
+  ls /home/*/.local/state/utopia/sessione.log >/dev/null 2>&1 && break
+  sleep 2
+  waited=$((waited + 2))
+done
+if [ "$waited" -ge "$WAIT_SESSIONE" ]; then
+  say "attesa sessione: SCADUTA dopo ${waited}s senza sway ne' sessione.log"
+else
+  say "attesa sessione: ${waited}s"
+fi
+
 if pgrep -x sway >/dev/null 2>&1; then
   say "sway: IN ESECUZIONE (pid $(pgrep -x sway | head -1))"
   pgrep -x waybar >/dev/null 2>&1 && say "waybar: IN ESECUZIONE" || say "waybar: non in esecuzione"
 else
   say "sway: NON in esecuzione"
+
+  # Prima il PERCHE', poi il COME e' morto.
+  #
+  # sway.log esiste solo se sway e' stato lanciato. Se .bash_profile ha deciso
+  # di non lanciarlo, quel file non c'e' e senza sessione.log l'autodiagnosi
+  # diceva soltanto "NON in esecuzione", che e' il sintomo senza la causa.
+  # Quella riga da sola ha fatto perdere un avvio intero a congetturare su
+  # XDG_VTNR: la variabile la scrive pam_systemd, ma non c'era niente che
+  # dicesse se fosse quello il termine falso.
+  seen_sessione=0
+  for s in /home/*/.local/state/utopia/sessione.log; do
+    [ -f "$s" ] || continue
+    seen_sessione=1
+    say "decisione di sessione da $s:"
+    while IFS= read -r line; do say "  | $line"; done < "$s"
+  done
+  [ "$seen_sessione" = 0 ] \
+    && say "nessun sessione.log: .bash_profile non e' stato eseguito, quindi l'autologin non ha aperto una shell di login"
+
   for l in /home/*/.local/state/utopia/sway.log; do
     [ -f "$l" ] || continue
     say "ultime righe di $l:"
