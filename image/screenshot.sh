@@ -155,11 +155,19 @@ while [ "$SECONDS" -lt "$deadline" ]; do
     sleep 20   # lascia finire il disegno di barra e terminale
     break
   fi
-  if grep -aq 'sway: IN ESECUZIONE' "$LOG" 2>/dev/null \
-     && grep -aq 'waybar: NON in esecuzione' "$LOG" 2>/dev/null; then
-    log "sway in esecuzione ma waybar assente: catturo comunque, la schermata lo mostra"
+  if grep -aq 'waybar: NON in esecuzione' "$LOG" 2>/dev/null; then
+    log "waybar assente secondo l'autodiagnosi: catturo comunque, la schermata lo mostra"
     seen_graphical=1
     sleep 10
+    break
+  fi
+  # Anche il fallimento va atteso attivamente: senza questo ramo, un avvio in
+  # cui sway non parte teneva occupato lo script per tutta la finestra di attesa
+  # (quaranta minuti misurati, in emulazione) prima di catturare la console.
+  if grep -aq 'sway: NON in esecuzione' "$LOG" 2>/dev/null; then
+    log "l'autodiagnosi dichiara sway assente: catturo la console, che e' l'informazione utile"
+    seen_graphical=1
+    sleep 5
     break
   fi
   if [ "$seen_graphical" = 0 ] && grep -aq 'fine autodiagnosi' "$LOG" 2>/dev/null; then
@@ -169,6 +177,16 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   fi
   sleep 15
 done
+
+# Il file di uscita va rimosso PRIMA di catturare.
+#
+# Senza questo, una screendump fallita lasciava in piedi l'immagine della corsa
+# precedente e lo script annunciava "Schermata: 20358 byte" come se avesse
+# catturato qualcosa. Mi ha mostrato il framebuffer di un altro avvio
+# spacciandolo per quello appena fatto, e ho tratto conclusioni da quella
+# schermata. Un artefatto vecchio che passa per nuovo e' il modo piu' efficace
+# di dedurre il falso partendo da una prova.
+rm -f "$OUT" "${OUT%.png}.ppm"
 
 log "Cattura del framebuffer"
 # -d gpu0 e' ridondante con -vga none, e sta qui apposta: se qualcuno in futuro

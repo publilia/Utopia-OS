@@ -31,6 +31,15 @@ mkdir -p "$UTOPIA_STATE" 2>/dev/null
 UTOPIA_TTY="$(tty 2>/dev/null)" || UTOPIA_TTY=sconosciuto
 
 {
+  # boot_id per primo: identifica l'avvio a cui questo file si riferisce.
+  #
+  # Senza di esso un sessione.log rimasto da un avvio precedente e' identico a
+  # uno appena scritto. Su un disco riusato l'autodiagnosi lo trovava, credeva
+  # che la sessione fosse gia' decisa e smetteva di attendere dopo 0 secondi,
+  # riportando "sway NON in esecuzione" su un sistema che stava ancora facendo
+  # il login. Un dato vecchio indistinguibile da uno nuovo e' peggio di un dato
+  # assente, perche' il secondo almeno si nota.
+  printf 'boot_id=%s\n' "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"
   printf 'tty=%s\n'              "$UTOPIA_TTY"
   printf 'XDG_VTNR=%s\n'         "${XDG_VTNR:-(non impostata)}"
   printf 'XDG_SESSION_ID=%s\n'   "${XDG_SESSION_ID:-(non impostata)}"

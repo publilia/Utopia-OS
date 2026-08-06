@@ -170,19 +170,50 @@ done
 # L'attesa termina appena c'e' qualcosa da dire, quindi su una macchina veloce
 # non costa niente. Se scade, lo scrive: un timeout dichiarato e' un dato,
 # un timeout silenzioso e' un depistaggio.
+# SOLO I FILE DI QUESTO AVVIO CONTANO.
+#
+# La prima versione attendeva l'esistenza di sessione.log. Su un disco riusato
+# quel file c'e' sempre, lasciato dall'avvio precedente: l'attesa finiva dopo 0
+# secondi e l'autodiagnosi dichiarava "sway NON in esecuzione" mentre il login
+# era ancora in corso. Un dato vecchio indistinguibile da uno nuovo mi ha fatto
+# scrivere due diagnosi sbagliate di fila.
+#
+# boot_id cambia a ogni avvio, quindi confrontarlo distingue le due cose in modo
+# esatto e senza euristiche sui tempi di modifica.
+BOOT_ID="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"
+
+sessione_di_questo_avvio() {
+  local s
+  for s in /home/*/.local/state/utopia/sessione.log; do
+    [ -f "$s" ] || continue
+    if [ -n "$BOOT_ID" ] && grep -q "boot_id=$BOOT_ID" "$s" 2>/dev/null; then
+      printf '%s\n' "$s"
+      return 0
+    fi
+  done
+  return 1
+}
+
 WAIT_SESSIONE="${UTOPIA_SELFTEST_WAIT:-120}"
 waited=0
 while [ "$waited" -lt "$WAIT_SESSIONE" ]; do
   pgrep -x sway >/dev/null 2>&1 && break
-  ls /home/*/.local/state/utopia/sessione.log >/dev/null 2>&1 && break
+  sessione_di_questo_avvio >/dev/null && break
   sleep 2
   waited=$((waited + 2))
 done
 if [ "$waited" -ge "$WAIT_SESSIONE" ]; then
-  say "attesa sessione: SCADUTA dopo ${waited}s senza sway ne' sessione.log"
+  say "attesa sessione: SCADUTA dopo ${waited}s senza sway ne' sessione.log di questo avvio"
 else
   say "attesa sessione: ${waited}s"
 fi
+
+# Un file rimasto da prima va detto, non usato in silenzio.
+for s in /home/*/.local/state/utopia/sessione.log; do
+  [ -f "$s" ] || continue
+  grep -q "boot_id=$BOOT_ID" "$s" 2>/dev/null \
+    || say "ATTENZIONE: $s e' di un avvio precedente, lo ignoro"
+done
 
 # La decisione va riportata SEMPRE, non solo quando qualcosa e' andato storto.
 #
@@ -191,11 +222,33 @@ fi
 # fosse partito — cioe' quale dei due test di console avesse risposto. Un log
 # che compare solo in caso di guasto conferma le ipotesi invece di metterle
 # alla prova.
-for s in /home/*/.local/state/utopia/sessione.log; do
-  [ -f "$s" ] || continue
-  say "decisione di sessione da $s:"
-  while IFS= read -r line; do say "  | $line"; done < "$s"
-done
+SESSIONE="$(sessione_di_questo_avvio)" || SESSIONE=''
+
+# sway.log non contiene un boot_id, quindi la sua freschezza si deduce da
+# sessione.log: se questo avvio ha deciso di lanciare sway, .bash_profile ha
+# troncato sway.log subito prima, e cio' che c'e' dentro e' di adesso.
+#
+# Se non lo ha deciso, il file e' di un avvio precedente e va etichettato. Le
+# righe di sway.log dell'avvio scorso mi hanno fatto attribuire a questa corsa
+# un "Backend commit failed" che era di quella prima: e' il tipo di errore che
+# sembra una scoperta e invece e' un residuo.
+mostra_sway_log() {
+  local l
+  for l in /home/*/.local/state/utopia/sway.log; do
+    [ -f "$l" ] || continue
+    if [ -n "$SESSIONE" ] && grep -q 'decisione=avvio_sway' "$SESSIONE" 2>/dev/null; then
+      say "ultime righe di $l (di questo avvio):"
+    else
+      say "ultime righe di $l (DI UN AVVIO PRECEDENTE, questo non ha lanciato sway):"
+    fi
+    tail -8 "$l" 2>/dev/null | while IFS= read -r line; do say "  | $line"; done
+  done
+}
+
+if [ -n "$SESSIONE" ]; then
+  say "decisione di sessione da $SESSIONE:"
+  while IFS= read -r line; do say "  | $line"; done < "$SESSIONE"
+fi
 
 if pgrep -x sway >/dev/null 2>&1; then
   say "sway: IN ESECUZIONE (pid $(pgrep -x sway | head -1))"
@@ -215,11 +268,7 @@ if pgrep -x sway >/dev/null 2>&1; then
     say "waybar: IN ESECUZIONE (dopo ${wb}s)"
   else
     say "waybar: NON in esecuzione dopo ${wb}s di attesa"
-    for l in /home/*/.local/state/utopia/sway.log; do
-      [ -f "$l" ] || continue
-      say "ultime righe di $l (waybar assente):"
-      tail -8 "$l" 2>/dev/null | while IFS= read -r line; do say "  | $line"; done
-    done
+    mostra_sway_log
   fi
 else
   say "sway: NON in esecuzione"
@@ -230,14 +279,10 @@ else
   # Quella riga da sola ha fatto perdere un avvio intero a congetturare su
   # XDG_VTNR: la variabile la scrive pam_systemd, ma non c'era niente che
   # dicesse se fosse quello il termine falso.
-  ls /home/*/.local/state/utopia/sessione.log >/dev/null 2>&1 \
-    || say "nessun sessione.log: .bash_profile non e' stato eseguito, quindi l'autologin non ha aperto una shell di login"
+  [ -n "$SESSIONE" ] \
+    || say "nessun sessione.log di questo avvio: .bash_profile non e' stato eseguito, quindi l'autologin non ha aperto una shell di login"
 
-  for l in /home/*/.local/state/utopia/sway.log; do
-    [ -f "$l" ] || continue
-    say "ultime righe di $l:"
-    tail -8 "$l" 2>/dev/null | while IFS= read -r line; do say "  | $line"; done
-  done
+  mostra_sway_log
 fi
 
 # --- doctor -------------------------------------------------------------------
